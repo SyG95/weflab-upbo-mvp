@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import styles from "./page.module.css";
 import fpStyles from "./fixedPriceNote.module.css";
 import HiddenViewersPanel from "./HiddenViewersPanel";
+import { MAX_VIEWER_DISPLAY_NAME_LEN, type ViewerNameMode } from "../../lib/viewerDisplayName";
 import {
   allocateDeliveryToRefs,
   DELIVERY_PROGRESS_TS_CUTOFF,
@@ -292,9 +293,12 @@ export default function DeliveryManager({
   hiddenViewers,
   archivedFanAt,
   entryCount,
+  viewerNameMode = "off",
 }: {
   slug: string;
   viewers: ViewerSummary[];
+  // 시청자 이름 표시 방식(시트별 설정, 기본 off). off 면 이름 고치기 칸·목록 버튼이 아예 안 보인다.
+  viewerNameMode?: ViewerNameMode;
   // 정가기록(시그니처 후원) 목록 — fanId 로 시청자와 매칭한다. 없으면 정가 UI 자체가 안 보인다.
   fixedEntries?: FixedEntry[];
   // 정가기록별 기존 메모 — entrySourceKey 로 매칭해 초기값으로 채운다.
@@ -310,6 +314,11 @@ export default function DeliveryManager({
   entryCount?: number;
 }) {
   const editorScope=useDeliveryEditorScope();
+  // 이름 기능은 켠 시트에서만. 이름을 안 정했을 때 무엇으로 보이는지는 방식에 따라 다르다.
+  const nameOn = viewerNameMode !== "off";
+  const nameFallbackLabel = viewerNameMode === "auto" ? "가장 최근 닉네임" : "원래 이름";
+  const nameFallbackOf = (v: ViewerSummary) =>
+    (viewerNameMode === "auto" ? (v.aliases ?? [])[0] : v.rawNickname) || v.rawNickname || v.fanNickname;
   const [committed, setCommitted] = useState<DeliveryState>({});
   const [draft, setDraft] = useState<DeliveryState>({});
   // 서버 저장 처리수량 원본(기준선 보정 전) — 숨긴 시청자 탭의 복구 미리보기 계산용.
@@ -339,6 +348,15 @@ export default function DeliveryManager({
   const [noteDraft, setNoteDraft] = useState("");
   const [noteImagesDraft, setNoteImagesDraft] = useState<string[]>([]);
   const [savingNote, setSavingNote] = useState(false);
+  // 시트에 보일 이름(계정ID별, 표시 전용). 메모 창에서 함께 고친다.
+  const [nameDraft, setNameDraft] = useState("");
+  // "닉네임 바뀐 시청자" 목록 창: 계정ID별 입력 중인 이름, 저장 중인 계정, 창 안 안내 문구.
+  const [nameListOpen, setNameListOpen] = useState(false);
+  const [nameListDrafts, setNameListDrafts] = useState<Record<string, string>>({});
+  // 이 창에서 방금 저장한 이름(계정ID별) — 화면이 다시 불러와지기 전에도 "바뀜" 판정이 맞게.
+  const [nameListSaved, setNameListSaved] = useState<Record<string, string>>({});
+  const [savingNameId, setSavingNameId] = useState<string | null>(null);
+  const [nameListMsg, setNameListMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // 배송 관리 하위탭: 시청자별 목록(기존 화면) / 상품별 목록(상품 총량) / 시트 보기(엑셀형) / 숨긴 시청자(복구).
   const [mode, setMode] = useState<"viewers" | "products" | "sheet" | "hidden">(editorScope && editorScope.month !== "all" ? "sheet" : "viewers");
@@ -822,7 +840,11 @@ export default function DeliveryManager({
     return base.filter((v) => {
       if (
         needle &&
-        !(v.fanId.toLowerCase().includes(needle) || v.fanNickname.toLowerCase().includes(needle))
+        !(
+          v.fanId.toLowerCase().includes(needle) ||
+          v.fanNickname.toLowerCase().includes(needle) ||
+          (v.aliases ?? []).some((a) => a.toLowerCase().includes(needle))
+        )
       )
         return false;
       if (onlyWithNotes && !hasNote(v)) return false;
@@ -845,7 +867,7 @@ export default function DeliveryManager({
         const hidden = archivedHiddenCounts?.[v.fanId]?.[k] ?? 0;
         return {
           fanId: v.fanId,
-          fanNickname: v.fanNickname,
+          fanNickname: v.rawNickname ?? v.fanNickname,
           itemKey: k,
           itemName: it.itemName,
           probability: it.probability,
@@ -1031,37 +1053,116 @@ export default function DeliveryManager({
 
   const openNote = (v: ViewerSummary) => {
     setNoteTarget(v);
+    setNameDraft(v.customName ?? "");
     setNoteDraft(notes[v.key]?.noteText ?? "");
     setNoteImagesDraft(notes[v.key]?.noteImages ?? []);
+  };
+
+  // 시트에 보일 이름 저장(빈 값 = 지움). 네트워크 오류도 false 로 돌려준다.
+  const postDisplayName = (fanId: string, displayName: string): Promise<boolean> =>
+    fetch(`/api/s/${encodeURIComponent(slug)}/viewer-display-name`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ fanId, displayName }),
+    })
+      .then((r) => r.ok)
+      .catch(() => false);
+
+  // 같은 계정으로 닉네임이 2가지 이상 기록됐거나, 이미 이름을 직접 정해 둔 시청자. 닉네임 가짓수 많은 순.
+  const renamedViewers = useMemo(
+    () =>
+      (nameOn ? viewers : [])
+        .filter((v) => v.fanId && ((v.aliases?.length ?? 0) > 1 || Boolean(v.customName)))
+        .sort(
+          (a, b) =>
+            (b.aliases?.length ?? 0) - (a.aliases?.length ?? 0) || a.fanNickname.localeCompare(b.fanNickname, "ko"),
+        ),
+    [viewers, nameOn],
+  );
+
+  const saveListName = async (v: ViewerSummary) => {
+    const current = nameListSaved[v.fanId] ?? v.customName ?? "";
+    const next = (nameListDrafts[v.fanId] ?? current).trim();
+    if (next === current) return;
+    setSavingNameId(v.fanId);
+    setNameListMsg(null);
+    const ok = await postDisplayName(v.fanId, next);
+    setSavingNameId(null);
+    if (!ok) {
+      setNameListMsg({ type: "err", text: "이름 저장 실패. 잠시 후 다시 저장해 주세요." });
+      return;
+    }
+    setNameListSaved((prev) => ({ ...prev, [v.fanId]: next }));
+    setNameListDrafts((prev) => ({ ...prev, [v.fanId]: next }));
+    setNameListMsg({
+      type: "ok",
+      text: next ? `"${next}"(으)로 보이게 저장했어요.` : `정한 이름을 지웠어요. ${nameFallbackLabel}으로 보여요.`,
+    });
+    // 이름은 서버가 화면을 만들 때 적용하므로 다시 불러온다(창은 열어 둔 채).
+    router.refresh();
   };
 
   const saveNote = async () => {
     if (!noteTarget) return;
     setSavingNote(true);
     setMessage(null);
+    // 이름은 바뀌었을 때만 저장한다(원본 닉네임은 그대로, 표시만 바뀜). 계정 ID 없는 시청자는 대상 아님.
+    const nextName = nameDraft.trim();
+    const nameChanged = nameOn && Boolean(noteTarget.fanId) && nextName !== (noteTarget.customName ?? "");
+    const savedNote = notes[noteTarget.key];
+    const noteChanged =
+      noteDraft !== (savedNote?.noteText ?? "") ||
+      JSON.stringify(noteImagesDraft) !== JSON.stringify(savedNote?.noteImages ?? []);
     try {
-      const res = await fetch(`/api/s/${encodeURIComponent(slug)}/viewer-notes`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+      // 이름만 고친 저장에서는 메모를 건드리지 않는다(빈 메모 줄이 새로 생기지 않게).
+      let hasContent = Boolean(savedNote?.noteText?.trim() || (savedNote?.noteImages?.length ?? 0) > 0);
+      if (noteChanged || !nameChanged) {
+        const res = await fetch(`/api/s/${encodeURIComponent(slug)}/viewer-notes`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            fanId: noteTarget.fanId,
+            fanNickname: noteTarget.rawNickname ?? noteTarget.fanNickname,
+            noteText: noteDraft,
+            noteImages: noteImagesDraft,
+          }),
+        });
+        if (!res.ok) throw new Error(String(res.status));
+        const json = (await res.json()) as { note?: ViewerNote };
+        const saved = json.note ?? {
           fanId: noteTarget.fanId,
-          fanNickname: noteTarget.fanNickname,
+          fanNickname: noteTarget.rawNickname ?? noteTarget.fanNickname,
           noteText: noteDraft,
           noteImages: noteImagesDraft,
-        }),
-      });
-      if (!res.ok) throw new Error(String(res.status));
-      const json = (await res.json()) as { note?: ViewerNote };
-      const saved = json.note ?? {
-        fanId: noteTarget.fanId,
-        fanNickname: noteTarget.fanNickname,
-        noteText: noteDraft,
-        noteImages: noteImagesDraft,
-        updatedAt: new Date().toISOString(),
-      };
-      setNotes((prev) => ({ ...prev, [noteTarget.key]: saved }));
+          updatedAt: new Date().toISOString(),
+        };
+        setNotes((prev) => ({ ...prev, [noteTarget.key]: saved }));
+        hasContent = Boolean(saved.noteText.trim() || (saved.noteImages?.length ?? 0) > 0);
+      }
+      if (nameChanged) {
+        // 네트워크 오류도 "이름 저장 실패"로 안내한다(바깥 catch 로 빠지면 "메모 저장 실패"로 잘못 나온다).
+        const nameOk = await postDisplayName(noteTarget.fanId, nextName);
+        if (!nameOk) {
+          setMessage({
+            type: "err",
+            text: noteChanged
+              ? "메모는 저장됐지만 이름 저장에 실패했어요. 잠시 후 다시 저장해 주세요."
+              : "이름 저장 실패. 잠시 후 다시 저장해 주세요.",
+          });
+          return;
+        }
+        setNoteTarget(null);
+        setMessage({
+          type: "ok",
+          text: nextName
+            ? `시트에 보일 이름을 "${nextName}"(으)로 바꿨어요.`
+            : `정한 이름을 지웠어요. ${nameFallbackLabel}으로 보여요.`,
+        });
+        // 이름은 서버가 화면을 만들 때 적용하므로 다시 불러온다.
+        router.refresh();
+        return;
+      }
       setNoteTarget(null);
-      const hasContent = saved.noteText.trim() || (saved.noteImages?.length ?? 0) > 0;
       setMessage({ type: "ok", text: hasContent ? "메모가 저장됐어요." : "메모가 비워졌어요." });
     } catch {
       setMessage({ type: "err", text: "메모 저장 실패. 잠시 후 다시 저장해 주세요." });
@@ -1165,7 +1266,11 @@ export default function DeliveryManager({
     for (const v of nonArchivedViewers) {
       if (
         needle &&
-        !(v.fanId.toLowerCase().includes(needle) || v.fanNickname.toLowerCase().includes(needle))
+        !(
+          v.fanId.toLowerCase().includes(needle) ||
+          v.fanNickname.toLowerCase().includes(needle) ||
+          (v.aliases ?? []).some((a) => a.toLowerCase().includes(needle))
+        )
       )
         continue;
       for (const it of v.items) {
@@ -1460,8 +1565,26 @@ export default function DeliveryManager({
         <p className={message.type === "ok" ? styles.fieldOk : styles.fieldErr}>{message.text}</p>
       ) : null}
       {loadingOps ? <p className={styles.fieldHint}>운영 저장값 불러오는 중…</p> : null}
+      {nameOn && renamedViewers.length > 0 ? (
+        <div className={styles.dmNameListBar}>
+          <button
+            type="button"
+            className={styles.cmEditBtn}
+            onClick={() => {
+              // 열 때마다 쓰다 만 입력을 비운다(지난번 입력이 저장된 이름인 것처럼 남지 않게).
+              setNameListDrafts({});
+              setNameListSaved({});
+              setNameListMsg(null);
+              setNameListOpen(true);
+            }}
+          >
+            닉네임 바뀐 시청자 {renamedViewers.length}명
+          </button>
+          <span className={styles.fieldHint}>같은 계정인데 닉네임이 여러 개인 시청자 — 시트에 보일 이름을 고를 수 있어요.</span>
+        </div>
+      ) : null}
 
-      {editorScope?.final ? <FinalDeliveryView design={editorScope.design} rows={sheetRows} initialMonth={editorScope.month} disabled={loadingOps || !periodLoaded || savingProgress} onChange={editFinalRow} onNote={openNote}/> : null}
+      {editorScope?.final ? <FinalDeliveryView design={editorScope.design} rows={sheetRows} initialMonth={editorScope.month} disabled={loadingOps || !periodLoaded || savingProgress} onChange={editFinalRow} onNote={openNote} noteLabel={nameOn ? "메모·이름" : "메모"}/> : null}
       <details open={editorScope?.final ? undefined : true}>
       {editorScope?.final ? <summary className={styles.fieldHint}>추가 배송 도구 · 상품별 합계 · 일괄 처리 · 숨김/복구 · 상세 메모</summary> : null}
       <>
@@ -1644,7 +1767,7 @@ export default function DeliveryManager({
                   className={noteExists ? styles.dmNoteOnBtn : styles.dmNoteBtn}
                   onClick={() => openNote(v)}
                 >
-                  {noteExists ? "메모 있음" : "메모"}
+                  {noteExists ? "메모 있음" : nameOn ? "메모·이름" : "메모"}
                 </button>
                 {stationUrl ? (
                   <a
@@ -2337,6 +2460,95 @@ export default function DeliveryManager({
         </div>
       ) : null}
 
+      {/* 닉네임 바뀐 시청자 목록 — 계정별로 기록된 닉네임을 보고 시트에 보일 이름을 고른다 */}
+      {nameOn && nameListOpen ? (
+        <div className={styles.modalOverlay} onClick={() => setNameListOpen(false)} role="presentation">
+          <div
+            className={styles.modal}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dm-name-list-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="dm-name-list-title" className={styles.modalTitle}>
+              닉네임 바뀐 시청자 {renamedViewers.length}명
+            </h3>
+            <p className={styles.fieldHint}>
+              같은 계정으로 닉네임이 2가지 이상 기록된 시청자예요. 따로 정하지 않으면 {nameFallbackLabel}으로 보여요.
+              기록된 닉네임을 누르거나 직접 적고 저장하면 그 이름으로 고정돼요(기록은 그대로).
+            </p>
+            {nameListMsg ? (
+              <p className={nameListMsg.type === "ok" ? styles.fieldOk : styles.fieldErr}>{nameListMsg.text}</p>
+            ) : null}
+            {renamedViewers.length === 0 ? (
+              <p className={styles.fieldHint}>지금은 닉네임이 바뀐 시청자가 없어요.</p>
+            ) : null}
+            <div className={styles.dmNameList}>
+              {renamedViewers.map((v) => {
+                const current = nameListSaved[v.fanId] ?? v.customName ?? "";
+                const draft = nameListDrafts[v.fanId] ?? current;
+                const dirty = draft.trim() !== current;
+                const saving = savingNameId === v.fanId;
+                return (
+                  <div key={v.key} className={styles.dmNameRow}>
+                    <div className={styles.dmNameRowHead}>
+                      <b>{v.fanNickname}</b>
+                      <span className={styles.dmNameRowId}>{v.fanId}</span>
+                      <span className={v.customName ? styles.tagActive : styles.tagMuted}>
+                        {v.customName ? "직접 정함" : viewerNameMode === "auto" ? "최근 닉네임" : "원래 이름"}
+                      </span>
+                    </div>
+                    <div className={styles.dmNameChips}>
+                      {(v.aliases ?? []).map((a) => (
+                        <button
+                          type="button"
+                          key={a}
+                          className={styles.dmNameChip}
+                          title="이 닉네임으로 보이게 칸에 넣기"
+                          onClick={() =>
+                            setNameListDrafts((prev) => ({
+                              ...prev,
+                              [v.fanId]: [...a].slice(0, MAX_VIEWER_DISPLAY_NAME_LEN).join(""),
+                            }))
+                          }
+                        >
+                          {a}
+                        </button>
+                      ))}
+                    </div>
+                    <div className={styles.dmNameRowEdit}>
+                      <input
+                        className={styles.dmNameInput}
+                        type="text"
+                        aria-label={`${v.fanNickname} 시트에 보일 이름`}
+                        value={draft}
+                        maxLength={MAX_VIEWER_DISPLAY_NAME_LEN}
+                        placeholder={`비워 두면 ${nameFallbackLabel}(${nameFallbackOf(v)})`}
+                        onChange={(e) => setNameListDrafts((prev) => ({ ...prev, [v.fanId]: e.target.value }))}
+                        disabled={saving}
+                      />
+                      <button
+                        type="button"
+                        className={styles.modalConfirm}
+                        onClick={() => saveListName(v)}
+                        disabled={!dirty || saving || savingNameId !== null}
+                      >
+                        {saving ? "저장 중…" : "저장"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className={styles.modalActions}>
+              <button type="button" className={styles.modalCancel} onClick={() => setNameListOpen(false)}>
+                닫기
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {/* 시청자 메모 모달 */}
       {noteTarget ? (
         <div
@@ -2352,11 +2564,36 @@ export default function DeliveryManager({
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="dm-note-title" className={styles.modalTitle}>
-              시청자 메모
+              {nameOn ? "시청자 메모·이름" : "시청자 메모"}
             </h3>
             <p className={styles.fieldHint}>
               {noteTarget.fanNickname} {noteTarget.fanId} · 현재 총 {noteTarget.total}개
             </p>
+            {!nameOn ? null : noteTarget.fanId ? (
+              <div className={styles.dmNameField}>
+                <label className={styles.fieldLabel} htmlFor="dm-display-name">
+                  시트에 보일 이름
+                </label>
+                <input
+                  id="dm-display-name"
+                  className={styles.dmNameInput}
+                  type="text"
+                  value={nameDraft}
+                  maxLength={MAX_VIEWER_DISPLAY_NAME_LEN}
+                  placeholder={`비워 두면 ${nameFallbackLabel}(${nameFallbackOf(noteTarget) || "없음"})`}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  disabled={savingNote}
+                />
+                <p className={styles.fieldHint}>
+                  팬 화면·배송 관리에 이 이름으로 보여요. 기록은 그대로이고 옛 닉네임으로도 검색돼요.
+                  {(noteTarget.aliases ?? []).length > 1
+                    ? ` 기록된 닉네임: ${(noteTarget.aliases ?? []).join(", ")}`
+                    : ""}
+                </p>
+              </div>
+            ) : (
+              <p className={styles.fieldHint}>계정 ID가 없는 시청자는 이름을 바꿀 수 없어요(닉네임으로 묶여 있어요).</p>
+            )}
             <MemoImageAttach
               slug={slug}
               images={noteImagesDraft}
@@ -2381,7 +2618,7 @@ export default function DeliveryManager({
                 닫기
               </button>
               <button type="button" className={styles.modalConfirm} onClick={saveNote} disabled={savingNote}>
-                {savingNote ? "저장 중…" : "메모 저장"}
+                {savingNote ? "저장 중…" : nameOn ? "저장" : "메모 저장"}
               </button>
             </div>
           </div>

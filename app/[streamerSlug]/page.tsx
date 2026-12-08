@@ -3,6 +3,12 @@ import {selectVisibleFanTabs} from '../../lib/fanVisibleTabs';
 import { isRefinedDesign, designId, monthLabel, type DesignId, type DesignRow } from "../../lib/designPreview";
 import { allocateFanMonthly, monthlyViewers, monthOf, normalizeMonth, summarizeMonth, type MonthlyStatus } from "../../lib/fanMonthly";
 import MonthPicker from "./MonthPicker";
+import {
+  applyViewerNamesToHoldings,
+  buildViewerNameIndex,
+  viewerMatchesQuery,
+  type ViewerNameIndex,
+} from "../../lib/viewerDisplayName";
 import styles from "./page.module.css";
 import ThresholdForm, { type ThresholdGroupRow } from "./ThresholdForm";
 import CatalogManager from "./CatalogManager";
@@ -84,6 +90,7 @@ import RouletteConfigManager, {
 import FanDeliveryModeForm from "./FanDeliveryModeForm";
 import FanAxisForm from "./FanAxisForm";
 import FanIdPrivacyForm from "./FanIdPrivacyForm";
+import ViewerNameModeForm from "./ViewerNameModeForm";
 import CouponTabLabelForm from "./CouponTabLabelForm";
 import SheetTitleForm from "./SheetTitleForm";
 import { effectiveThresholdForLabel } from "@/lib/upboCore";
@@ -312,30 +319,29 @@ function holdingsToViewerSummaries(
   });
 }
 
-function matchesQuery(e: UpboEntry, needle: string): boolean {
-  return (
-    (e.fanId ?? "").toLowerCase().includes(needle) ||
-    (e.fanNickname ?? "").toLowerCase().includes(needle)
-  );
+// 검색은 보이는 이름·계정ID로 찾고, withAliases 일 때만 옛 닉네임으로도 찾는다(lib/viewerDisplayName.ts).
+// 계정ID를 숨긴 시트의 팬 화면은 withAliases=false — 옛 닉네임과 지금 이름의 연결이 새로 드러나지 않게.
+function matchesQuery(e: UpboEntry, needle: string, names: ViewerNameIndex, withAliases: boolean): boolean {
+  return viewerMatchesQuery(names, e.fanId, names.nameOf(e.fanId, e.fanNickname), needle, withAliases);
 }
 
-function filterViewers(groups: ViewerSummary[], q: string): ViewerSummary[] {
+function filterViewers(groups: ViewerSummary[], q: string, names: ViewerNameIndex, withAliases: boolean): ViewerSummary[] {
   if (!q) return groups;
   const needle = q.toLowerCase();
-  return groups.filter(
-    (g) =>
-      g.fanId.toLowerCase().includes(needle) ||
-      g.fanNickname.toLowerCase().includes(needle),
-  );
+  return groups.filter((g) => viewerMatchesQuery(names, g.fanId, g.fanNickname, needle, withAliases));
 }
 
 // 획득 기록: 업보 목록과 별개로 상품 1건씩, 후원시간(원문) 포함. 최근순.
-function historyRows(entries: UpboEntry[], q: string): UpboEntry[] {
+// 이름은 업보 목록과 같은 "표시 이름"으로 통일해 보여 준다(원본 닉네임은 그대로, 표시만).
+function historyRows(entries: UpboEntry[], q: string, names: ViewerNameIndex, withAliases: boolean): UpboEntry[] {
   const needle = q.toLowerCase();
-  const filtered = q ? entries.filter((e) => matchesQuery(e, needle)) : entries;
-  return [...filtered].sort((a, b) =>
-    a.donateTimeText < b.donateTimeText ? 1 : a.donateTimeText > b.donateTimeText ? -1 : 0,
-  );
+  const filtered = q ? entries.filter((e) => matchesQuery(e, needle, names, withAliases)) : entries;
+  return [...filtered]
+    .sort((a, b) => (a.donateTimeText < b.donateTimeText ? 1 : a.donateTimeText > b.donateTimeText ? -1 : 0))
+    .map((e) => {
+      const name = names.nameOf(e.fanId, e.fanNickname);
+      return name === e.fanNickname ? e : { ...e, fanNickname: name };
+    });
 }
 
 async function loadStreamerState(slug: string): Promise<StateResult> {
@@ -1245,6 +1251,7 @@ function computeFanRouletteTabs(
   groups: FanRouletteGroup[];
   allEntries: UpboEntry[];
   deliveryMode: FanDeliveryReflect;
+  viewerNames: ViewerNameIndex;
 } {
   const archivedFanAt = state.archivedFanAt ?? {};
   const visibleUnderArchive = (e: UpboEntry): boolean => {
@@ -1258,9 +1265,12 @@ function computeFanRouletteTabs(
     state.catalogUsageByVersion,
   );
   // 조각 4: 쿠폰에 연결한 상품은 표시상 제외(원본·판정 불변, excludedNames 빈 Set이면 그대로).
-  const holdings = filterHoldingsByExcludedNames(
-    computeHoldings(allEntries, state.itemEvents ?? []),
-    excludedNames,
+  // 시청자 이름(시트별 설정, 기본 off = 바꾸지 않음): 켠 시트에서만 스트리머가 정한 이름 > (auto 일 때)
+  // 가장 최근 닉네임 > 원래 이름. 계정ID 있는 시청자만, 표시 전용.
+  const viewerNames = buildViewerNameIndex(state.upboEntries ?? [], state.viewerDisplayNames, state.viewerNameMode ?? "off");
+  const holdings = applyViewerNamesToHoldings(
+    filterHoldingsByExcludedNames(computeHoldings(allEntries, state.itemEvents ?? []), excludedNames),
+    viewerNames,
   );
   const deliveryMode: FanDeliveryReflect = assignments === null ? "off" : state.fanDeliveryReflect ?? "off";
   const hiddenHoldings = filterHoldingsByExcludedNames(computeHoldings(filterEntriesByCatalogUsage((state.upboEntries ?? []).filter(e => !visibleUnderArchive(e)), state.catalogs ?? [], state.catalogUsageByVersion), state.itemEvents ?? []), excludedNames);
@@ -1283,7 +1293,7 @@ function computeFanRouletteTabs(
     ? flatParts.map(p => toGroup(p.key, p.label, p.holdings))
     : [toGroup("__all__", "전체", monthlyHoldings)];
   const previewRows: DesignRow[] = parts.flatMap(p => p.holdings.flatMap(owner => owner.items.map((item,i) => ({id:`${p.key}:${owner.key}:${item.entryId}:${i}`,ownerId:owner.key,ownerName:owner.ownerName,item:item.itemName,group:p.label,month:monthOf(item),date:monthOf(item)!=="etc" && item.recordedAtMs ? new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",year:"2-digit",month:"2-digit",day:"2-digit"}).format(item.recordedAtMs) : "날짜 없음",timestamp:item.recordedAtMs,quantity:item.quantity,done:allocated.get(item)??0}))));
-  return { showRouletteTabs, groups, allEntries, deliveryMode, monthlyHoldings, allocated, previewRows };
+  return { showRouletteTabs, groups, allEntries, deliveryMode, monthlyHoldings, allocated, previewRows, viewerNames };
 }
 
 // ── 정가 유형(시그니처/이벤트/서버, sy 2026-08-09) 팬 표시 조각들 ──
@@ -1442,7 +1452,7 @@ function FanView({
   const effectiveMonth = axis.monthRail ? activeMonth : "all";
   // 룰렛 탭 계산에 실제로 넣는 월(옛 시안 l3/l4/h4 는 종전대로 전체). keepEmpty 는 이 값이 월일 때만.
   const tabMonth = activeTab === "ledger" && !["l3","l4","h4"].includes(design) ? effectiveMonth : "all";
-  const { showRouletteTabs, groups: computedRouletteGroups, allEntries, deliveryMode, monthlyHoldings, allocated, previewRows } =
+  const { showRouletteTabs, groups: computedRouletteGroups, allEntries, deliveryMode, monthlyHoldings, allocated, previewRows, viewerNames } =
     computeFanRouletteTabs(state, rouletteIndex, excludedNames, tabMonth, activeTab === "ledger" ? monthlyStatus : "all", monthlyAssignments, !axis.rouletteTabs);
   const months = [...new Set(monthlyHoldings.flatMap(v => v.items.map(monthOf)))].filter(m => m !== "etc").sort().reverse();
   const monthlyTotal = summarizeMonth(monthlyHoldings, allocated, effectiveMonth);
@@ -1452,8 +1462,21 @@ function FanView({
   const couponLabel = state.couponTabLabel?.trim() || "쿠폰";
   // 쿠폰 탭: 잔액을 시청자 단위로 묶고 검색어로 거른다(0=사용완료도 표시). null=조회 실패(빈 장부와 구분).
   const couponLoadFailed = activeTab === "coupon" && coupons === null;
-  const couponViewersAll = activeTab === "coupon" && coupons ? groupFanCoupons(coupons) : [];
-  const couponViewersShown = filterFanCoupons(couponViewersAll, searchQuery);
+  const couponViewersAll =
+    activeTab === "coupon" && coupons
+      ? groupFanCoupons(coupons).map((v) => {
+          const name = viewerNames.nameOf(v.accountId, v.nickname);
+          return name === v.nickname ? v : { ...v, nickname: name };
+        })
+      : [];
+  // 옛 닉네임 검색은 이름 표시를 켠 시트 중 계정ID가 보이는 시트에서만(숨긴 시트는 보이는 이름·계정ID만).
+  const viewerNamesOn = (state.viewerNameMode ?? "off") !== "off";
+  const searchOldNicknames = viewerNamesOn && state.fanIdHidden !== true;
+  const couponNeedle = searchQuery.trim().toLowerCase();
+  // 꺼진 시트는 종전 검색(filterFanCoupons) 그대로 쓴다.
+  const couponViewersShown = viewerNamesOn && couponNeedle
+    ? couponViewersAll.filter((v) => viewerMatchesQuery(viewerNames, v.accountId, v.nickname, couponNeedle, searchOldNicknames))
+    : filterFanCoupons(couponViewersAll, searchQuery);
   // 월을 골랐을 때만 빈 탭을 흐리게 남긴다(B3). 전체 기간이면 keepEmpty=false = 종전과 바이트 동일.
   const keepEmptyTabs = activeTab === "ledger" && tabMonth !== "all";
   const {visibleGroups:rouletteGroups,activeGroup}=selectVisibleFanTabs(computedRouletteGroups,activeRoulette,keepEmptyTabs);
@@ -1482,13 +1505,13 @@ function FanView({
     ? filterViewersBySigKind(activeViewers, sigByCount, sigKind)
     : activeViewers;
   const productOptions = [...new Set((onFixedTab ? fixedTabViewers : activeViewers).flatMap(v=>v.items.map(i=>i.itemName)))].sort();
-  const searchedViewers = filterViewers(onFixedTab ? fixedTabViewers : activeViewers, searchQuery);
+  const searchedViewers = filterViewers(onFixedTab ? fixedTabViewers : activeViewers, searchQuery, viewerNames, searchOldNicknames);
   const shownViewers = design === "h2" && activeProduct ? searchedViewers.flatMap(v=>{const items=v.items.filter(i=>i.itemName===activeProduct); return items.length ? [{...v,items,total:items.reduce((n,i)=>n+i.count,0)}] : [];}) : searchedViewers;
   // 전체 고유 시청자 수(여러 룰렛에 걸친 사람은 1명으로).
   const allViewerCount = new Set(monthlyHoldings.map(v => v.key)).size;
 
   // 획득 기록은 원본 entry 기반(전체 기록, 룰렛탭·배송반영과 무관).
-  const history = historyRows(allEntries, searchQuery);
+  const history = historyRows(allEntries, searchQuery, viewerNames, searchOldNicknames);
   const lastApplied = state.importBatches?.[state.importBatches.length - 1]?.appliedAt;
 
   const pillBaseViewers = onFixedTab ? fixedTabViewers : activeViewers;
@@ -1979,18 +2002,31 @@ function AdminPanel({
   };
   const deliveryVisibleEntries = entries.filter(isDeliveryVisible);
   const deliveryHiddenEntries = entries.filter((e) => !isDeliveryVisible(e));
-  const holdings = filterHoldingsByExcludedNames(
-    computeHoldings(deliveryVisibleEntries, events),
-    excludedNames,
-  );
-  const viewers = holdingsToViewerSummaries(holdings, { withOps: true });
+  // 시청자 이름(표시 전용, 시트별 설정 — 기본 off): 팬 화면과 같은 규칙.
+  const viewerNameMode = state.viewerNameMode ?? "off";
+  const viewerNames = buildViewerNameIndex(state.upboEntries ?? [], state.viewerDisplayNames, viewerNameMode);
+  const holdings = filterHoldingsByExcludedNames(computeHoldings(deliveryVisibleEntries, events), excludedNames);
+  // 배송관리에는 보이는 이름과 함께 "원래 닉네임"(서버에 닉네임 사본을 저장할 때 쓰는 값),
+  // "기록된 닉네임 전부"(옛 닉네임 검색), "직접 정한 이름"(이름 바꾸기 창)을 실어 보낸다.
+  // 꺼진 시트는 아무것도 싣지 않는다(이 기능이 생기기 전과 같은 값).
+  const withNameInfo = (v: ViewerSummary): ViewerSummary =>
+    viewerNameMode !== "off" && v.fanId
+      ? {
+          ...v,
+          fanNickname: viewerNames.nameOf(v.fanId, v.fanNickname),
+          rawNickname: v.fanNickname,
+          aliases: [...viewerNames.aliasesOf(v.fanId)],
+          customName: viewerNames.customOf(v.fanId),
+        }
+      : v;
+  const viewers = holdingsToViewerSummaries(holdings, { withOps: true }).map(withNameInfo);
   // 숨긴 옛 당첨분의 (fanId,itemKey)별 개수. 이미 배송완료로 저장된 처리수량이 "옛 기록 몫"이므로,
   // 새 당첨이 같은 itemKey일 때 새 기록을 "이미 배송됨"으로 오인시키지 않도록 배송관리에서 이 값만큼
   // 처리수량 기준선을 보정한다(표시 계산 전용 — 원본/스키마 불변, 현재 채루 데이터엔 충돌 없어 대개 무효).
   // 숨긴 시청자의 옛 기록 — 배송관리 "숨긴 시청자" 탭(목록·복구 미리보기)과 아래 기준선 보정이 공유.
   const hiddenViewerSummaries = holdingsToViewerSummaries(
     filterHoldingsByExcludedNames(computeHoldings(deliveryHiddenEntries, events), excludedNames),
-  );
+  ).map(withNameInfo);
   const archivedHiddenCounts: Record<string, Record<string, number>> = {};
   for (const hv of hiddenViewerSummaries) {
     const perItem: Record<string, number> = {};
@@ -2142,6 +2178,7 @@ function AdminPanel({
               hiddenViewers={hiddenViewerSummaries}
               archivedFanAt={deliveryArchivedFanAt}
               entryCount={(state.upboEntries ?? []).length}
+              viewerNameMode={viewerNameMode}
             />;
 
   return (
@@ -2225,6 +2262,7 @@ function AdminPanel({
               hiddenViewers={hiddenViewerSummaries}
               archivedFanAt={deliveryArchivedFanAt}
               entryCount={(state.upboEntries ?? []).length}
+              viewerNameMode={viewerNameMode}
             />
             </IntegratedDelivery>
           ) : (
@@ -2289,9 +2327,14 @@ function AdminPanel({
               initialEvents={coupon.events}
               initialSourceMap={coupon.sourceMap}
               couponSources={couponSourceCandidates}
-              viewerSuggestions={viewers
-                .filter((v) => v.fanNickname)
-                .map((v) => ({ fanId: v.fanId, fanNickname: v.fanNickname }))}
+              viewerSuggestions={viewers.flatMap((v) =>
+                // 보이는 이름(current)과 그 계정으로 기록된 옛 닉네임을 함께 보낸다. 어느 계정인지 고르는 규칙은
+                // suggestViewerAccountId — 지금 이름 먼저, 같은 이름에 계정이 둘 이상이면 고르지 않는다.
+                [...new Set([v.fanNickname, ...(v.aliases ?? [])])]
+                  .filter(Boolean)
+                  .map((name) => ({ fanId: v.fanId, fanNickname: name, current: name === v.fanNickname })),
+              )}
+              nameGuard={viewerNameMode !== "off"}
               lastAppliedAt={state.importBatches?.[state.importBatches.length - 1]?.appliedAt}
             />
           ) : (
@@ -2559,6 +2602,16 @@ function AdminPanel({
               지금 그대로입니다. 이 스트리머에게만 적용됩니다.
             </p>
             <FanIdPrivacyForm slug={state.slug} initial={state.fanIdHidden === true} />
+          </CollapsibleCard>
+
+          {/* 시청자 이름 표시(닉네임 바꾼 시청자) — 쓰고 싶은 시트만 켠다 */}
+          <CollapsibleCard sectionKey="viewer-name-mode" title="시청자 이름 표시 (닉네임 바꾼 시청자)">
+            <p className={styles.fieldHint}>
+              같은 계정인데 닉네임을 바꾼 시청자를 시트에 어떤 이름으로 보여 줄지 정해요. 기본은
+              &quot;쓰지 않음&quot;이라, 켜지 않으면 지금 그대로예요. 이 스트리머에게만 적용되고, 기록된
+              닉네임 원본은 바뀌지 않아요.
+            </p>
+            <ViewerNameModeForm slug={state.slug} initial={viewerNameMode} />
           </CollapsibleCard>
 
           {/* 팬 쿠폰 탭 이름 */}

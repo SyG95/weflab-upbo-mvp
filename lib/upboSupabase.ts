@@ -99,6 +99,15 @@ import { normalizeNoticeFont } from "./noticeFonts";
 import { parseDonateTime } from "./donationEvents";
 import { cleanManualTabHint, storableManualTabHint, type ManualTabHint } from "./manualTabHint";
 import { normalizeFanRevealScope, type FanRevealScope } from "./fanRevealScope";
+import {
+  VIEWER_DISPLAY_NAME_ACTION,
+  VIEWER_NAME_MODE_ACTION,
+  foldViewerDisplayNameEdits,
+  normalizeViewerNameMode,
+  sanitizeViewerDisplayName,
+  type ViewerDisplayNames,
+  type ViewerNameMode,
+} from "./viewerDisplayName";
 import { planCouponViewerMerge, type CouponMergeMove } from "./couponMerge";
 import {
   THRESHOLD_PERCENT_ACTION,
@@ -1036,6 +1045,7 @@ const OVERLAY_LATEST_ACTIONS = [
   "sheet_font_updated",
   "threshold_overrides_updated",
   "fan_axis_updated",
+  "viewer_name_mode_updated",
 ] as const;
 
 type OverlayLatestRow = { action: string; payload: Record<string, unknown> | null; created_at: string };
@@ -1107,6 +1117,16 @@ export async function getStreamerState(slug: string) {
     fanAxisPrefsForStreamer(streamer.id, overlayPick("fan_axis_updated")),
   ]);
   const sheetFontKey = sheetFontKeyFromOverlay(overlayPick("sheet_font_updated"));
+  const viewerNameMode = viewerNameModeFromOverlay(overlayPick(VIEWER_NAME_MODE_ACTION));
+  // 정한 이름 기록은 이 기능을 켠 시트에서만 읽는다 — 꺼진 시트(기본)는 조회 수·전송량이 종전과 같다.
+  // 표시 전용이라 이 조회가 실패해도 화면은 뜬다(그때는 정한 이름 없이 보임).
+  const viewerDisplayNames: ViewerDisplayNames =
+    viewerNameMode === "off"
+      ? {}
+      : await viewerDisplayNamesForStreamer(streamer.id).catch((error): ViewerDisplayNames => {
+          console.error("[viewer-display-names] 조회 실패 — 정한 이름 없이 표시", error);
+          return {};
+        });
   const currentCatalogVersion = catalogs.reduce((max, row) => Math.max(max, row.version), 0) || null;
   const currentCatalog = catalogs.find((row) => row.version === currentCatalogVersion) ?? catalogs.at(-1);
   // 현재 버전의 유효 사용설정을 "직전 버전 → 내용 기준 승계"까지 반영해 덮어쓴다.
@@ -1148,6 +1168,9 @@ export async function getStreamerState(slug: string) {
     fixedPriceNotes,
     archivedFanIds: Object.keys(archivedFanAt),
     archivedFanAt,
+    // 꺼진 시트(기본)에는 정한 이름을 싣지 않는다 — 화면이 이 기능이 생기기 전과 똑같다.
+    viewerNameMode,
+    viewerDisplayNames,
     rouletteConfig,
     deliveryProgress,
     fanDeliveryReflect,
@@ -3483,6 +3506,72 @@ export async function archivedFanAtForStreamer(streamerId: string): Promise<Reco
 
 export async function archivedFanIdsForStreamer(streamerId: string): Promise<string[]> {
   return Object.keys(await archivedFanAtForStreamer(streamerId));
+}
+
+// ---------- 시청자 표시 이름 ----------
+// 스트리머가 계정ID별로 정한 "시트에 보일 이름". 원본 닉네임(upbo_entries.fan_nickname)은 그대로 두고
+// 화면에 그릴 때만 바꿔 보여 준다(lib/viewerDisplayName.ts). 저장은 audit_logs 에 한 줄씩 덧붙이고
+// (스키마 변경 없음) 읽을 때 계정ID별 최신 1건으로 접는다. 빈 이름 = 지움(최근 닉네임으로 복귀).
+export async function viewerDisplayNamesForStreamer(streamerId: string): Promise<ViewerDisplayNames> {
+  const rows = await supabaseFetchAll<{ id: string; payload: Record<string, unknown> | null; created_at: string }>(
+    `/${tableName("audit_logs")}?streamer_id=eq.${streamerId}&action=eq.${VIEWER_DISPLAY_NAME_ACTION}&select=id,payload,created_at`,
+    PAGE_CREATED_DESC,
+  );
+  return foldViewerDisplayNameEdits(rows.map((row) => row.payload));
+}
+
+export async function setViewerDisplayName(
+  streamer: StreamerRow,
+  input: { fanId: string; displayName: string },
+): Promise<{ fanId: string; displayName: string }> {
+  const fanId = normalizeAccountId(input.fanId);
+  if (!fanId) {
+    const error = new Error("fanId is required");
+    (error as Error & { status?: number }).status = 400;
+    throw error;
+  }
+  const displayName = sanitizeViewerDisplayName(input.displayName);
+  await supabaseFetch(`/${tableName("audit_logs")}`, {
+    method: "POST",
+    headers: { prefer: "return=minimal" },
+    body: JSON.stringify({
+      streamer_id: streamer.id,
+      action: VIEWER_DISPLAY_NAME_ACTION,
+      actor: "operator",
+      payload: { fanId, displayName },
+    }),
+  });
+  return { fanId, displayName };
+}
+
+// ---------- 시청자 이름 표시 방식(스트리머별 선택, 2026-12-09) ----------
+// 기본 off = 이름을 바꾸지 않는다(이 기능이 생기기 전과 100% 동일). 켠 시트에서만 "직접 정한 이름"(manual)
+// 또는 "가장 최근 닉네임 자동"(auto)이 적용된다. audit_logs 오버레이 최신 1건, OVERLAY_LATEST_ACTIONS 에
+// 들어 있어 팬 페이지 쿼리 수 증가 0. 스키마 변경 없음. 끄더라도 정해 둔 이름 기록은 남아 다시 켜면 돌아온다.
+function viewerNameModeFromOverlay(rows: OverlayPrefetch): ViewerNameMode {
+  return normalizeViewerNameMode(rows[0]?.payload?.mode);
+}
+
+export async function viewerNameModeForStreamer(streamerId: string): Promise<ViewerNameMode> {
+  const rows = await supabaseFetch<Array<{ payload: Record<string, unknown> | null }>>(
+    `/${tableName("audit_logs")}?streamer_id=eq.${streamerId}&action=eq.${VIEWER_NAME_MODE_ACTION}&select=payload&order=created_at.desc&limit=1`,
+  );
+  return viewerNameModeFromOverlay(rows);
+}
+
+export async function setViewerNameMode(streamer: StreamerRow, mode: unknown): Promise<ViewerNameMode> {
+  const clean = normalizeViewerNameMode(mode);
+  await supabaseFetch(`/${tableName("audit_logs")}`, {
+    method: "POST",
+    headers: { prefer: "return=minimal" },
+    body: JSON.stringify({
+      streamer_id: streamer.id,
+      action: VIEWER_NAME_MODE_ACTION,
+      actor: "operator",
+      payload: { mode: clean },
+    }),
+  });
+  return clean;
 }
 
 export async function setViewerArchived(

@@ -14,9 +14,10 @@ import type {
   CouponItemDef,
   CouponSourceMap,
 } from "../../lib/upboSupabase";
+import { suggestViewerAccountId, type ViewerSuggestion } from "../../lib/viewerDisplayName";
 import { aggregateCouponEventsBySource } from "../../lib/couponAggregate";
 
-type ViewerSuggestion = { fanId: string; fanNickname: string };
+// 닉네임으로 계정ID를 고르는 규칙은 lib/viewerDisplayName.ts(suggestViewerAccountId) 한 곳에 둔다.
 
 type Props = {
   slug: string;
@@ -27,6 +28,9 @@ type Props = {
   // 자동 적립 연결 후보 상품명(현재 룰렛표에서 on·기준 이하, 중복 제거) — 서버(page)에서 계산해 내려준다.
   couponSources: string[];
   viewerSuggestions: ViewerSuggestion[];
+  // 시청자 이름 표시를 켠 시트에서만 true. 켜면 옛 닉네임까지 후보가 되므로, 같은 이름에 계정이 둘 이상
+  // 걸릴 때 멈추고 계정ID를 묻는다. 꺼진 시트(기본)는 종전 그대로 첫 번째 후보를 쓴다.
+  nameGuard?: boolean;
   // 마지막 수집 반영 시각(ISO). "지난 당첨 가져오기"가 어디까지의 기록을 보는지 알려주는 용도.
   lastAppliedAt?: string;
 };
@@ -58,6 +62,7 @@ export default function CouponManager({
   initialSourceMap,
   couponSources,
   viewerSuggestions,
+  nameGuard = false,
   lastAppliedAt,
 }: Props) {
   const [items, setItems] = useState<CouponItemDef[]>(initialItems);
@@ -322,7 +327,14 @@ export default function CouponManager({
     let id = accountId.trim();
     // ID를 비우면 아는 시청자 목록에서 닉네임으로 찾아 채운다(ID 우선 규약 — 중복 줄 방지).
     // 합치기 패널의 ID 후보와 같은 함수를 써서 화면 안내와 실제 저장 대상이 어긋나지 않게 한다.
-    if (!id && nick) id = suggestAccountId(nick);
+    if (!id && nick) {
+      // 같은 이름을 쓰는(또는 썼던) 계정이 둘 이상이면 어느 쪽인지 알 수 없다 — 엉뚱한 계정에 쌓지 않고 멈춘다.
+      if (nameGuard && suggestViewerAccountId(viewerSuggestions, nick).ambiguous) {
+        setMsg({ kind: "err", text: `'${nick}' 이름에 해당하는 계정이 둘 이상이에요. 계정 ID를 직접 적어 주세요.` });
+        return;
+      }
+      id = suggestAccountId(nick);
+    }
     if (!nick && !id) {
       setMsg({ kind: "err", text: "시청자 닉네임 또는 ID를 입력해 주세요." });
       return;
@@ -402,12 +414,19 @@ export default function CouponManager({
   }, [balances]);
 
   // 기록 폼의 "ID 비우면 자동 찾기"와 같은 규칙으로 닉네임에 맞는 ID 후보를 고른다(없으면 빈 문자열).
+  // 지금 보이는 이름 먼저, 없으면 옛 닉네임. 같은 이름에 계정이 둘 이상 걸리면 고르지 않는다(빈 문자열).
   function suggestAccountId(nick: string): string {
-    return (
-      viewerSuggestions.find((v) => v.fanNickname === nick)?.fanId ||
-      balances.find((b) => b.nickname === nick && b.accountId)?.accountId ||
-      ""
-    );
+    if (!nameGuard) {
+      // 꺼진 시트: 이 기능이 생기기 전과 똑같이 고른다.
+      return (
+        viewerSuggestions.find((v) => v.fanNickname === nick)?.fanId ||
+        balances.find((b) => b.nickname === nick && b.accountId)?.accountId ||
+        ""
+      );
+    }
+    const hit = suggestViewerAccountId(viewerSuggestions, nick);
+    if (hit.accountId || hit.ambiguous) return hit.accountId;
+    return balances.find((b) => b.nickname === nick && b.accountId)?.accountId || "";
   }
 
   function startMerge(b: CouponBalance) {
@@ -965,7 +984,7 @@ export default function CouponManager({
                     />
                     <datalist id={mergeListId}>
                       {viewerSuggestions
-                        .filter((v) => v.fanId)
+                        .filter((v) => v.fanId && v.current !== false)
                         .map((v) => (
                           <option key={`${v.fanId}@@${v.fanNickname}`} value={v.fanId}>
                             {v.fanNickname}

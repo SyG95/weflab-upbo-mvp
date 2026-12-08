@@ -83,8 +83,11 @@ export default function FinalDeliveryView({
   disabled,
   onChange,
   onNote,
+  noteLabel = '메모',
   design = 'final',
 }: {
+  // 메모 버튼 글자 — 시청자 이름 표시를 켠 시트는 "메모·이름"(DeliveryManager 가 정해 준다).
+  noteLabel?: string;
   design?: string;
   rows: FinalDeliveryRow[];
   initialMonth: string;
@@ -124,7 +127,7 @@ export default function FinalDeliveryView({
     () =>
       monthRows.filter(
         (r) =>
-          (!search || `${r.v.fanNickname} ${r.v.fanId} ${r.it.itemName}`.toLowerCase().includes(search.toLowerCase())) &&
+          (!search || `${r.v.fanNickname} ${r.v.fanId} ${r.it.itemName}${r.v.aliases?.length ? ` ${r.v.aliases.join(" ")}` : ""}`.toLowerCase().includes(search.toLowerCase())) &&
           (status === 'all' || touched.has(r.aKey) || (status === 'pending' ? isPending(r) : !isPending(r))) &&
           (!(reviewView && review && unreviewed) || !checked.has(r.aKey)),
       ),
@@ -443,7 +446,7 @@ export default function FinalDeliveryView({
                   </div>
                   <div className={s.personActions}>
                     <button disabled={disabled} onClick={() => onNote(selected.rs[0].v)}>
-                      메모
+                      {noteLabel}
                     </button>
                     {stationUrl && (
                       <a

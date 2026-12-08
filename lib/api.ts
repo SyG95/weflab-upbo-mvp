@@ -367,6 +367,10 @@ export type StreamerState = {
   // 각 보관 시청자의 마지막 보관 시각(ISO). 이 시각 이후에 새로 당첨된 기록은 팬 화면에서 다시 보인다.
   // (보관=배송완료 후 숨김이지만, 그 시청자가 또 당첨되면 새 업보만 다시 뜨고 옛 기록은 계속 숨김)
   archivedFanAt?: Record<string, string>;
+  // 스트리머가 계정ID별로 정한 "시트에 보일 이름"(lib/viewerDisplayName.ts). 원본 닉네임은 그대로다.
+  viewerDisplayNames?: Record<string, string>;
+  // 시청자 이름 표시 방식(시트별 선택, 기본 off = 이름을 바꾸지 않음). off 면 viewerDisplayNames 는 비어서 온다.
+  viewerNameMode?: "off" | "manual" | "auto";
   // 룰렛 관리 오버레이(스트리머별 최신 1건). 룰렛 이름·보관 상태를 상품명 지문으로 저장한다.
   rouletteConfig?: RouletteConfigEntry[];
   // 팬 탭 이름 오버레이(스트리머별 최신 1건). 이름을 묶음(rouletteConfig)이 아니라 "탭의 상품 지문"에
@@ -705,6 +709,12 @@ export type ViewerSummary = {
   items: AggItem[];
   maxProb: number;
   total: number;
+  // 관리 화면 전용(lib/viewerDisplayName.ts): 그 계정으로 기록된 닉네임 전부(최근 순)와 스트리머가 정한 이름.
+  // 팬 화면 호출에는 싣지 않는다.
+  aliases?: string[];
+  customName?: string;
+  // 이름을 바꿔 보여 주기 전의 닉네임. 서버에 닉네임 사본을 저장할 때는 이 값을 쓴다(표시 이름이 저장 데이터에 섞이지 않게).
+  rawNickname?: string;
 };
 
 // ───────────────────────────────────────────────────────────────────────────

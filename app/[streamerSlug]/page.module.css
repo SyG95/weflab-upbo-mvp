@@ -2393,6 +2393,120 @@
   border-color: var(--stamp);
 }
 
+/* 메모 창의 "시트에 보일 이름" 칸 — 메모 입력과 같은 테두리·색을 쓴다. */
+.dmNameField {
+  margin: 12px 0 14px;
+}
+
+.dmNameInput {
+  width: 100%;
+  box-sizing: border-box;
+  border: 2px solid var(--paper-line);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 14px;
+  font-family: inherit;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.dmNameInput:focus-visible {
+  outline: none;
+  border-color: var(--stamp);
+}
+
+.dmNameField .fieldHint {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+/* 배송 관리 맨 위 "닉네임 바뀐 시청자" 버튼 줄 */
+.dmNameListBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 10px 0 12px;
+  min-width: 0;
+}
+
+.dmNameListBar .fieldHint {
+  margin: 0;
+}
+
+/* 닉네임 바뀐 시청자 목록 창 — 창 안에서만 세로로 스크롤한다 */
+.dmNameList {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 12px -4px 4px;
+  padding: 0 4px;
+}
+
+.dmNameRow {
+  padding: 12px 0;
+  border-top: 1px solid var(--paper-line);
+}
+
+.dmNameRow:first-child {
+  border-top: 0;
+}
+
+.dmNameRowHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dmNameRowId {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dmNameChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.dmNameChip {
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--paper-line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.dmNameChip:hover,
+.dmNameChip:focus-visible {
+  outline: none;
+  border-color: var(--stamp);
+}
+
+.dmNameRowEdit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dmNameRowEdit .dmNameInput {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dmNameRowEdit .modalConfirm {
+  flex: 0 0 auto;
+}
+
 .dmAllBtn,
 .dmClearBtn {
   height: 34px;

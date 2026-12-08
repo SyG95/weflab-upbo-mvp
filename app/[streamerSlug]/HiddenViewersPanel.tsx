@@ -95,7 +95,8 @@ export default function HiddenViewersPanel({
         (hv) =>
           !needle ||
           hv.fanId.toLowerCase().includes(needle) ||
-          hv.fanNickname.toLowerCase().includes(needle),
+          hv.fanNickname.toLowerCase().includes(needle) ||
+          (hv.aliases ?? []).some((a) => a.toLowerCase().includes(needle)),
       )
       .sort((a, b) =>
         String(archivedFanAt[b.fanId] ?? "").localeCompare(String(archivedFanAt[a.fanId] ?? "")),
