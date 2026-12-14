@@ -20,17 +20,13 @@ export type ProductChip = {
 // Node·브라우저 동일 정렬(locale 무관).
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-// 상품 칩 열쇠 — 룰렛 세트(33/330 등)는 같은 상품으로 합치고 정가만 구분. 칩을 눌러 "이 상품만 보기"도 같은 열쇠로 거른다.
-export const productKeyOf = (r: { it: { itemName: string; amountRangeLabel?: string } }): string =>
-  `${r.it.amountRangeLabel === '정가' ? 'f' : 'r'}@@${r.it.itemName}`;
-
 // 선택한 시청자의 줄들을 상품별로 합산한다(여올 2026-09-24 "각각 몇 개씩 배송해야 하는지").
 // 잔여 많은 순 → 총량 많은 순 → 이름순.
 export function summarizeProducts(rows: SummaryRow[]): ProductChip[] {
   const map = new Map<string, ProductChip>();
   for (const r of rows) {
     const isFixed = r.it.amountRangeLabel === '정가';
-    const key = productKeyOf(r);
+    const key = `${isFixed ? 'f' : 'r'}@@${r.it.itemName}`;
     const cur = map.get(key);
     if (cur) {
       cur.total += r.ref.quantity;

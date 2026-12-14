@@ -6,10 +6,10 @@ import { monthLabel as fanMonthLabel } from '../../lib/designPreview';
 const monthLabel = (m: string) => (m === 'etc' ? '기타' : fanMonthLabel(m));
 import { resolveBucketId } from '../../lib/deliveryPeriod';
 import { AGE_OLD_DAYS, ageDaysFrom } from '../../lib/deliveryAge';
-import { productKeyOf, splitMonthGroups, summarizeProducts } from '../../lib/deliverySummary';
-import { groupRowsByProduct, planGroupCounts } from '../../lib/deliveryGroup';
+import { splitMonthGroups, summarizeProducts } from '../../lib/deliverySummary';
+import { groupRowsByProduct, planGroupCounts, productGroupKey } from '../../lib/deliveryGroup';
 import { soopStationUrl } from '../../lib/soopStation';
-import { inTabs, listTabChips, planBulkComplete } from '../../lib/deliveryTabBulk';
+import { MIN_BULK_SEARCH_LEN, NO_TAB, effectiveTabSelection, inTabs, listTabChips, planBulkComplete, type TabDef } from '../../lib/deliveryTabBulk';
 import s from './FinalDelivery.module.css';
 
 export type FinalDeliveryRow = {
@@ -23,6 +23,8 @@ export type FinalDeliveryRow = {
 type PeopleSort = 'overdue' | 'remaining' | 'name';
 // 시청자별 표 "같은 상품 합쳐 보기"(sy 12/14) — 켜고 끈 값은 그 브라우저에만 기억(운영 DB 쓰기 없음).
 const MERGE_STORAGE_KEY = 'upbo-delivery-merge-products';
+// 탭 목록 기본값 — 매번 새 배열이 되지 않게 모듈 상수(탭 버튼 계산이 그릴 때마다 다시 돌지 않게).
+const NO_TABS: ReadonlyArray<TabDef> = [];
 
 // 시각 출처 배지 — 후원 원문 시각(donate)은 배지 없음.
 const KIND_BADGE: Record<string, { label: string; title: string } | undefined> = {
@@ -133,7 +135,7 @@ export default function FinalDeliveryView({
   onNote,
   noteLabel = '메모',
   design = 'final',
-  tabs = [],
+  tabs = NO_TABS,
 }: {
   // 메모 버튼 글자 — 시청자 이름 표시를 켠 시트는 "메모·이름"(DeliveryManager 가 정해 준다).
   noteLabel?: string;
@@ -203,13 +205,20 @@ export default function FinalDeliveryView({
 
   const refined = design.startsWith('ref-');
   const reviewView = view === 'sheet' || (refined && view === 'days');
+  // 탭 버튼 숫자 = 지금 달의 전체 줄(탭 고르기 전) 기준 잔여.
+  const tabChips = useMemo(
+    () => listTabChips(rows.filter((r) => month === 'all' || monthOf(r) === month), tabs),
+    [rows, month, tabs],
+  );
+  // 실제로 쓰는 탭 선택 = 고른 것 중 지금 버튼으로 보이는 것만(버튼이 숨으면 선택도 쓰지 않는다).
+  const activeTabs = useMemo(() => effectiveTabSelection(tabSel, tabChips), [tabSel, tabChips]);
   // 탭·상품을 고르면 달 버튼 숫자·잔여 합계도 그 기준으로 바뀐다(보이는 표와 숫자가 어긋나지 않게).
   const tabRows = useMemo(
     () =>
-      tabSel.size || productSel
-        ? rows.filter((r) => inTabs(r, tabSel) && (!productSel || productKeyOf(r) === productSel.key))
+      activeTabs.size || productSel
+        ? rows.filter((r) => inTabs(r, activeTabs, tabs) && (!productSel || productGroupKey(r) === productSel.key))
         : rows,
-    [rows, tabSel, productSel],
+    [rows, activeTabs, tabs, productSel],
   );
   const monthGroups = useMemo(
     () => groups(tabRows, monthOf).sort(([a], [b]) => (a === 'etc' ? 1 : b === 'etc' ? -1 : compareText(a, b))),
@@ -218,11 +227,6 @@ export default function FinalDeliveryView({
   // 잔여 0 달은 hidden — 단 지금 보고 있는 달은 절대 숨기지 않는다(마지막 건 완료·저장 순간 버튼이 사라지지 않게).
   const { shown: shownMonths, hidden: hiddenMonths } = useMemo(() => splitMonthGroups(monthGroups, month), [monthGroups, month]);
   const monthRows = useMemo(() => tabRows.filter((r) => month === 'all' || monthOf(r) === month), [tabRows, month]);
-  // 탭 버튼 숫자 = 지금 달의 전체 줄(탭 고르기 전) 기준 잔여.
-  const tabChips = useMemo(
-    () => listTabChips(rows.filter((r) => month === 'all' || monthOf(r) === month), tabs),
-    [rows, month, tabs],
-  );
   const filtered = useMemo(
     () =>
       monthRows.filter(
@@ -303,7 +307,8 @@ export default function FinalDeliveryView({
   const toggleTab = (key: string | null) => {
     setTabSel((prev) => {
       if (key === null) return new Set();
-      const next = new Set(prev);
+      // 지금 안 보이는 탭에 남은 옛 선택은 버리고 시작한다(다른 달로 갔다 와도 숨은 선택이 되살아나지 않게).
+      const next = effectiveTabSelection(prev, tabChips);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
@@ -317,14 +322,15 @@ export default function FinalDeliveryView({
     setTouched(new Set());
     setBulkAsk(false);
   };
-  // 일괄 완료는 탭이나 검색으로 범위를 좁혔을 때만 — 조건 없이 "전부 완료"를 누르는 사고를 막는다.
-  const narrowed = tabSel.size > 0 || productSel !== null || search.trim() !== '';
+  // 일괄 완료는 탭·상품·검색(2글자 이상)으로 범위를 좁혔을 때만 — 조건 없이 "전부 완료"를 누르는 사고를 막는다.
+  const searchNarrows = search.trim().length >= MIN_BULK_SEARCH_LEN;
+  const narrowed = activeTabs.size > 0 || productSel !== null || searchNarrows;
   const bulkPlan = useMemo(() => planBulkComplete(narrowed ? filtered : []), [narrowed, filtered]);
   const bulkScopeText = [
     monthLabel(month),
-    ...(tabSel.size ? [tabChips.filter((c) => tabSel.has(c.key)).map((c) => c.label).join(' · ')] : []),
+    ...(activeTabs.size ? [tabChips.filter((c) => activeTabs.has(c.key)).map((c) => c.label).join(' · ')] : []),
     ...(productSel ? [`${productSel.name}${productSel.isFixed ? '(정가)' : ''}`] : []),
-    ...(search.trim() ? [`검색 "${search.trim()}"`] : []),
+    ...(searchNarrows ? [`검색 "${search.trim()}"`] : []),
   ].join(' · ');
   const applyBulk = () => {
     setBulkAsk(false);
@@ -602,18 +608,18 @@ export default function FinalDeliveryView({
       </nav>
       {tabChips.length > 0 && (
         <nav className={`${s.months} ${s.tabs}`} aria-label="팬 탭 골라 보기">
-          <span className={s.tabsLabel} title="팬 화면의 탭 기준이에요. 여러 개를 눌러 함께 볼 수 있어요.">
+          <span className={s.tabsLabel} title="룰렛·정가·지난 룰렛으로 나눈 탭이에요(팬 화면이 탭을 나눌 때와 같은 기준). 여러 개를 눌러 함께 볼 수 있어요.">
             탭
           </span>
-          <button type="button" aria-pressed={tabSel.size === 0} onClick={() => toggleTab(null)}>
+          <button type="button" aria-pressed={activeTabs.size === 0} onClick={() => toggleTab(null)}>
             모든 탭
           </button>
           {tabChips.map((c) => (
             <button
               key={c.key}
               type="button"
-              aria-pressed={tabSel.has(c.key)}
-              title={c.key === 'none' ? '팬 화면에 안 보이는 기록(보관한 룰렛 등)' : `${c.label} — 남은 ${c.remain}개 / 전체 ${c.total}개`}
+              aria-pressed={activeTabs.has(c.key)}
+              title={c.key === NO_TAB ? '팬 화면에 안 보이는 기록(보관한 룰렛 등)' : `${c.label} — 남은 ${c.remain}개 / 전체 ${c.total}개`}
               onClick={() => toggleTab(c.key)}
             >
               {c.label}

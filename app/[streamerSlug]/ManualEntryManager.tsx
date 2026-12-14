@@ -171,9 +171,9 @@ type ItemChoice = {
 // "직접 입력"(룰렛확률표에 없는 상품) 선택지 sentinel — 교환 모달(ItemEventManager)과 동일 패턴.
 // 개수 직접 입력칸(문의 12/14 — −/+ 버튼만으로는 큰 수를 넣기 힘들다). 치는 동안의 글자는 칸이 따로 들고 있고,
 // 숫자가 들어 있을 때만 받는다(빈 칸=1 로 바꾸면 "12" 를 치려다 지운 순간 1 이 되어 버린다).
-// commit="change": 치는 즉시 반영(추가 폼 — 서버 저장 없음).
+// commit="change": 치는 즉시 반영(추가 폼 — 서버 저장 없음). 범위 밖(0·10000 등)은 맞춘 값(1·9999)을 바로 보여 준다.
 // commit="blur": 칸을 벗어나거나 Enter 를 칠 때 한 번만 반영(목록 — 반영마다 서버 저장이라 "1"→"12" 두 번 저장 방지).
-// Esc 는 원래 값으로 되돌린다.
+//                이 칸만 Esc 로 친 것을 버리고 원래 값으로 되돌린다(즉시 반영 칸은 이미 반영돼 되돌릴 것이 없다).
 const COUNT_MAX = 9999;
 function CountInput({
   value,
@@ -201,9 +201,14 @@ function CountInput({
     const n = parse(raw);
     if (n !== null && n !== value) onCommit(n);
   };
-  // 즉시 반영 칸은 −/+ 로 값이 바뀌면(칸에 커서가 있어도) 바뀐 값을 보여 준다 — 치는 중 빈 칸만 글자 그대로.
+  // 즉시 반영 칸: −/+ 로 값이 바뀌었거나(칸에 커서가 있어도) 친 숫자가 범위 밖이라 맞춰졌으면 실제 값을 보여 준다.
+  // 치는 중 빈 칸만 글자 그대로(지우고 새로 치는 중간).
   const shown =
-    text === null ? String(value) : commit === "change" && text.trim() !== "" && parse(text) !== value ? String(value) : text;
+    text === null
+      ? String(value)
+      : commit === "change" && text.trim() !== "" && (parse(text) !== value || String(parse(text)) !== text.trim())
+        ? String(value)
+        : text;
   return (
     <input
       className={styles.dmCountInput}
@@ -303,6 +308,10 @@ export default function ManualEntryManager({
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // 저장 보낸 개수 n 과 그때의 서버 값 base. 서버 값이 아직 base 이면(새 값이 안 왔으면) n 을 보여 주고 −/+ 도 n 에서 센다.
+  // 서버 값이 바뀌면 자동으로 서버 값을 따른다. 저장 성공 직후 화면이 새 값을 받기 전 잠깐 옛 숫자가 보이고,
+  // 그 틈에 −/+ 를 누르면 친 값이 덮이는 문제 방지(독립 검토 12/14).
+  const [pendingCount, setPendingCount] = useState<Record<string, { n: number; base: number }>>({});
   // 목록 줄의 날짜 편집(한 번에 한 줄).
   const [dateEdit, setDateEdit] = useState<{ id: string; value: string } | null>(null);
   // 목록 줄의 탭 편집(정가 빼고 모든 수동기록, 한 번에 한 줄).
@@ -724,9 +733,10 @@ export default function ManualEntryManager({
     }
   }
 
-  async function changeCount(id: string, next: number) {
+  async function changeCount(id: string, next: number, base: number) {
     if (next < 1) return;
     setBusyId(id);
+    setPendingCount((p) => ({ ...p, [id]: { n: next, base } }));
     try {
       const res = await fetch(`/api/s/${encodeURIComponent(slug)}/manual-entries`, {
         method: "PATCH",
@@ -736,9 +746,15 @@ export default function ManualEntryManager({
       if (!res.ok) throw new Error();
       router.refresh();
     } catch {
+      setPendingCount((p) => {
+        const rest = { ...p };
+        delete rest[id];
+        return rest;
+      });
       setMsg({ type: "err", text: "개수 수정에 실패했어요." });
     } finally {
-      setBusyId(null);
+      // 다른 줄이 그사이 바쁨 표시를 가져갔으면 그 표시는 지우지 않는다.
+      setBusyId((prev) => (prev === id ? null : prev));
     }
   }
 
@@ -1171,7 +1187,9 @@ export default function ManualEntryManager({
       ) : (
         <ul className={styles.ieList}>
           {manualEntries.map((e) => {
-            const cnt = Math.max(1, Number(e.effectiveCount ?? 1));
+            const serverCnt = Math.max(1, Number(e.effectiveCount ?? 1));
+            const pend = pendingCount[e.id];
+            const cnt = pend && pend.base === serverCnt ? pend.n : serverCnt;
             const busy = busyId === e.id;
             const hasDate = manualEntryDateValue(e.donateTimeText) !== "";
             const editing = dateEdit?.id === e.id;
@@ -1210,7 +1228,7 @@ export default function ManualEntryManager({
                     <div className={styles.dmStepper}>
                       <button
                         type="button"
-                        onClick={() => changeCount(e.id, cnt - 1)}
+                        onClick={() => changeCount(e.id, cnt - 1, serverCnt)}
                         disabled={busy || cnt <= 1}
                         aria-label="개수 감소"
                       >
@@ -1221,12 +1239,12 @@ export default function ManualEntryManager({
                         disabled={busy}
                         label={`${e.fanNickname || "이름 없음"} ${e.itemName} 개수 직접 입력 (Enter 로 저장)`}
                         commit="blur"
-                        onCommit={(n) => changeCount(e.id, n)}
+                        onCommit={(n) => changeCount(e.id, n, serverCnt)}
                       />
                       <span className={styles.fieldHint}>개</span>
                       <button
                         type="button"
-                        onClick={() => changeCount(e.id, cnt + 1)}
+                        onClick={() => changeCount(e.id, cnt + 1, serverCnt)}
                         disabled={busy}
                         aria-label="개수 증가"
                       >

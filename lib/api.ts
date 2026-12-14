@@ -697,7 +697,8 @@ export type AggItem = {
     recordedKind?: RecordedKind | null;
     recordedText?: string;
     amount?: number;
-    // 배송관리 "탭 골라 보기"(문의 12/14): 이 조각이 팬 화면에서 들어가는 탭의 순번(배송관리 fanTabs 목록의 자리).
+    // 배송관리 "탭 골라 보기"(문의 12/14): 이 조각이 팬 화면에서 들어가는 탭의 순번(같은 응답의 배송관리 fanTabs 목록의 자리).
+    // 화면은 이 순번을 곧바로 그 목록의 탭 고유 열쇠로 바꿔 쓴다 — 순번을 상태로 들고 있지 않는다(목록이 바뀌면 순번이 밀린다).
     // 팬 화면과 같은 판정(partitionHoldingsByRoulette)으로 붙인다. 없으면 팬 화면에 안 보이는 조각(보관 룰렛 등).
     tab?: number;
   }>;

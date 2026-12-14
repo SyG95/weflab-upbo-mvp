@@ -2048,18 +2048,24 @@ function AdminPanel({
   // 배송관리 "탭 골라 보기"(문의 12/14): 배송 줄의 기록 조각마다 팬 화면과 같은 탭 판정을 붙인다.
   // 배송 목록(holdings)을 팬 화면 함수 그대로 나눠, 조각(entryId)에 탭 순번만 싣는다(줄마다 탭 이름을 싣지 않아 가볍다).
   // 표시 계산 전용 — 원본·저장값 불변. 탭에 안 잡힌 조각(보관 룰렛 등)은 tab 없음.
-  const deliveryTabParts = partitionHoldingsByRoulette(holdings, rouletteIndex);
+  // 조각 열쇠 = 보유자·기록·상품명·세트 — 옛 1:1 부분 교환처럼 한 기록의 조각이 다른 탭으로 갈 수 있어 기록 id 만으로는 모자라다.
+  // 배송 화면을 그릴 때만 계산한다(다른 관리 탭에서는 쓰지 않는다).
+  const deliveryTabParts = deliveryOnly || activeAdminTab === "delivery" ? partitionHoldingsByRoulette(holdings, rouletteIndex) : [];
   const deliveryFanTabs = deliveryTabParts.map((p) => ({ key: p.key, label: p.label }));
   {
-    const tabOfEntry = new Map<string, number>();
+    const pieceKey = (ownerKey: string, entryId: string, itemName: string, label: string | undefined) =>
+      `${ownerKey}\u0000${entryId}\u0000${itemName}\u0000${label ?? ""}`;
+    const tabOfPiece = new Map<string, number>();
     deliveryTabParts.forEach((p, i) => {
-      for (const vh of p.holdings) for (const it of vh.items) tabOfEntry.set(it.entryId, i);
+      for (const vh of p.holdings) for (const it of vh.items) tabOfPiece.set(pieceKey(vh.key, it.entryId, it.itemName, it.amountRangeLabel), i);
     });
-    for (const v of viewers) {
-      for (const it of v.items) {
-        for (const ref of it.refs ?? []) {
-          const t = tabOfEntry.get(ref.entryId);
-          if (t !== undefined) ref.tab = t;
+    if (tabOfPiece.size > 0) {
+      for (const v of viewers) {
+        for (const it of v.items) {
+          for (const ref of it.refs ?? []) {
+            const t = tabOfPiece.get(pieceKey(v.key, ref.entryId, it.itemName, it.amountRangeLabel));
+            if (t !== undefined) ref.tab = t;
+          }
         }
       }
     }
