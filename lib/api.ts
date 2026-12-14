@@ -252,6 +252,8 @@ export type OpsState = {
   deliveryAssignments?: DeliveryAssignment[];
   // 배송관리 "묶음(기간) 보기" 설정(관리자 전용, 표시 전용) — lib/deliveryPeriod.ts 참조.
   deliveryPeriod?: import("./deliveryPeriod").DeliveryPeriodConfig;
+  // 배송관리 상품 메모(시청자 × 상품 하나에 1개, 관리자 전용 — 공개 state 에는 없다). lib/productNote.ts.
+  productNotes?: import("./productNote").ProductNote[];
 };
 
 // 배정 메모 1건. entryId 만으로는 조각을 못 집는다(부분 양도·교환 시 같은 entryId 가 여러 줄) —

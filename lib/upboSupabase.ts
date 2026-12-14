@@ -131,6 +131,7 @@ import {
   judgeFixedPeriod,
   type FixedPriceJudgeEntry,
 } from "./fixedPricePeriod";
+import { PRODUCT_NOTE_ACTION, latestProductNotes, type ProductNote } from "./productNote";
 import {
   collectedVersionLine,
   extensionInfoNotes,
@@ -1899,13 +1900,51 @@ async function maybeCompactDeliveryCheckpoint(streamerId: string): Promise<void>
 
 export async function getOperatorState(slug: string) {
   const streamer = await requireStreamer(slug);
-  const [viewerNotes, deliveryProgress, deliveryAssignments, deliveryPeriod] = await Promise.all([
+  const [viewerNotes, deliveryProgress, deliveryAssignments, deliveryPeriod, productNotes] = await Promise.all([
     getViewerNotes(streamer.id),
     getDeliveryProgress(streamer.id),
     getDeliveryAssignments(streamer.id),
     getDeliveryPeriodConfig(streamer.id),
+    getProductNotes(streamer.id),
   ]);
-  return { viewerNotes, deliveryProgress, deliveryAssignments, deliveryPeriod };
+  // productNotes = 배송관리 상품 메모(관리자 전용) — 공개 경로(getStreamerState)에는 싣지 않는다.
+  return { viewerNotes, deliveryProgress, deliveryAssignments, deliveryPeriod, productNotes };
+}
+
+// ---------- 배송관리 상품 메모(시청자 × 상품 하나에 1개, 관리자 전용, 문의 12/14) ----------
+// audit_logs action=product_note_updated 이벤트를 쌓고 (viewerKey, productKey)별 최신 1건이 현재 메모(lib/productNote.ts).
+// DB 구조 변경 없음(정가 메모·옷장 탭과 같은 audit_logs 패턴). 운영 max-rows(1,000)에 잘리지 않게 키셋 페이지로 전량을 읽는다.
+// 조회 실패는 [] 로 삼키지 않는다 — "메모 없음"으로 보이면 빈 칸에 새로 써서 기존 메모를 덮는다(ops-state 로드 실패로 드러난다).
+// ★ OVERLAY_LATEST_ACTIONS 에 넣지 않는다(팬 페이지 핫패스·공개 state 와 무관한 관리자 전용 읽기).
+async function getProductNotes(streamerId: string): Promise<ProductNote[]> {
+  const rows = await supabaseFetchAll<{ id?: string; payload: unknown; created_at: string }>(
+    `/${tableName("audit_logs")}?streamer_id=eq.${streamerId}&action=eq.${PRODUCT_NOTE_ACTION}&select=id,payload,created_at`,
+    PAGE_CREATED_ASC,
+  );
+  return latestProductNotes(rows);
+}
+
+export async function setProductNote(
+  streamer: StreamerRow,
+  value: Omit<ProductNote, "updatedAt">,
+): Promise<ProductNote> {
+  const images = cleanMemoImages(value.images);
+  await supabaseFetch(`/${tableName("audit_logs")}`, {
+    method: "POST",
+    headers: { prefer: "return=minimal" },
+    body: JSON.stringify({
+      streamer_id: streamer.id,
+      action: PRODUCT_NOTE_ACTION,
+      actor: "operator",
+      payload: {
+        viewerKey: value.viewerKey,
+        productKey: value.productKey,
+        noteText: value.noteText,
+        images,
+      },
+    }),
+  });
+  return { ...value, images, updatedAt: new Date().toISOString() };
 }
 
 // 시청자 메모 첨부 이미지(fanId별 최신 1건). 텍스트 메모(viewer_notes 테이블)와는 별도 오버레이.
