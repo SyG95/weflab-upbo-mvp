@@ -66,7 +66,7 @@ export default function FanAxisForm({ slug, initial }: { slug: string; initial: 
               type="checkbox"
               name={`fanAxis-${r.key}`}
               checked={prefs[r.key]}
-              disabled={saving}
+              disabled={saving || (r.key === "rouletteAll" && !prefs.rouletteTabs)}
               onChange={(e) => setPrefs((p) => ({ ...p, [r.key]: e.target.checked }))}
               style={{ marginTop: 4 }}
             />
