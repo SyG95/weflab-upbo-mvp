@@ -3,6 +3,10 @@ import {selectVisibleFanTabs} from '../../lib/fanVisibleTabs';
 import { isRefinedDesign, designId, monthLabel, type DesignId, type DesignRow } from "../../lib/designPreview";
 import { allocateFanMonthly, monthlyViewers, monthOf, normalizeMonth, summarizeMonth, type MonthlyStatus } from "../../lib/fanMonthly";
 import MonthPicker from "./MonthPicker";
+// 팬 화면 탭·월·룰렛 칩은 Link 로 화면 안 이동(2026-12-14 sy "탭 바꿀 때마다 새로고침 말고 페이지 이동처럼").
+// 동적 페이지라 미리 받기는 어차피 안 되고(문서: loading.js 없으면 prefetch 없음) 서버 요청 수가 늘지 않게
+// prefetch={false} 를 명시, 칩 줄에서 누르니 위로 튀지 않게 scroll={false}.
+import Link from "next/link";
 import {
   applyViewerNamesToHoldings,
   buildViewerNameIndex,
@@ -1563,7 +1567,7 @@ function FanView({
             <div className={styles.railRoulette}>
               <h2>룰렛별 기록</h2>
               {rouletteGroups.map((g) => (
-                <a
+                <Link prefetch={false} scroll={false}
                   key={g.key}
                   className={styles.railRouletteItem}
                   data-empty={g.viewers.length === 0 ? "" : undefined}
@@ -1571,7 +1575,7 @@ function FanView({
                 >
                   <span>{g.label}</span>
                   <span className={styles.railRouletteCount}>{g.viewers.length}명</span>
-                </a>
+                </Link>
               ))}
             </div>
           ) : null}
@@ -1647,25 +1651,25 @@ function FanView({
       <section className={styles.ledger} aria-label="업보 시트">
         <div className={styles.ledgerHeader}>
           <div className={styles.tabs} role="tablist">
-            <a
+            <Link prefetch={false} scroll={false}
               className={activeTab === "ledger" ? styles.tabActiveLink : styles.tabLink}
               href={`${tabHref(slug, "ledger", searchQuery)}${searchQuery ? monthSuffix : monthSuffix.replace(/^&/, "?")}`}
             >
               업보 목록
-            </a>
-            <a
+            </Link>
+            <Link prefetch={false} scroll={false}
               className={activeTab === "history" ? styles.tabActiveLink : styles.tabLink}
               href={`${tabHref(slug, "history", searchQuery)}${monthSuffix}`}
             >
               획득 기록
-            </a>
+            </Link>
             {showCouponTab ? (
-              <a
+              <Link prefetch={false} scroll={false}
                 className={activeTab === "coupon" ? styles.tabActiveLink : styles.tabLink}
                 href={`${tabHref(slug, "coupon", searchQuery)}${monthSuffix}`}
               >
                 {couponLabel}
-              </a>
+              </Link>
             ) : null}
           </div>
           <div className={styles.monthHeaderTools}>{activeTab === "ledger" && design === "l1" ? monthPicker : null}<span className={styles.countPill}>{countPill}</span></div>
@@ -1677,7 +1681,7 @@ function FanView({
           <div className={styles.rouletteTabs} role="tablist" aria-label="룰렛 구분">
             <span className={styles.axisCaption}>어느 룰렛</span>
             {rouletteGroups.map((g) => (
-              <a
+              <Link prefetch={false} scroll={false}
                 key={g.key}
                 className={
                   g.viewers.length === 0
@@ -1692,7 +1696,7 @@ function FanView({
               >
                 {g.label}
                 <span className={styles.rouletteTabCount}>{g.viewers.length}</span>
-              </a>
+              </Link>
             ))}
           </div>
         ) : null}
@@ -1705,10 +1709,10 @@ function FanView({
                 searchQuery ? `&q=${encodeURIComponent(searchQuery)}` : ""
               }${monthSuffix}`;
               return (
-                <a key={k} className={k === sigKind ? styles.sigSubTabActive : styles.sigSubTab} href={href}>
+                <Link prefetch={false} scroll={false} key={k} className={k === sigKind ? styles.sigSubTabActive : styles.sigSubTab} href={href}>
                   {SIG_KIND_NAME[k]}
                   <span className={styles.rouletteTabCount}>{n}</span>
-                </a>
+                </Link>
               );
             })}
           </div>
