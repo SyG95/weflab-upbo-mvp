@@ -170,7 +170,7 @@ export async function getAdminDashboardData(slug: string): Promise<AdminDashboar
     const source = await getAdminDashboardSource(slug);
     let deliveryProgress: DeliveryProgressItem[] = [];
     try {
-      const ops = await getOperatorState(slug);
+      const ops = await getOperatorState(slug, { productNotes: false });
       deliveryProgress = (ops.deliveryProgress as DeliveryProgressItem[]) ?? [];
     } catch {
       deliveryProgress = [];

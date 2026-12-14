@@ -359,6 +359,7 @@ export default function DeliveryManager({
   const [productNoteDraft, setProductNoteDraft] = useState("");
   const [productNoteImagesDraft, setProductNoteImagesDraft] = useState<string[]>([]);
   const [savingProductNote, setSavingProductNote] = useState(false);
+  const [productNoteErr, setProductNoteErr] = useState<string | null>(null);
   // 시트에 보일 이름(계정ID별, 표시 전용). 메모 창에서 함께 고친다.
   const [nameDraft, setNameDraft] = useState("");
   // "닉네임 바뀐 시청자" 목록 창: 계정ID별 입력 중인 이름, 저장 중인 계정, 창 안 안내 문구.
@@ -1121,13 +1122,24 @@ export default function DeliveryManager({
     setProductNoteTarget(t);
     setProductNoteDraft(cur?.noteText ?? "");
     setProductNoteImagesDraft(cur?.images ?? []);
+    setProductNoteErr(null);
   };
 
   // 상품 메모 저장 — 바로 운영 DB 에 반영(배송 완료 초안·저장 버튼과 무관). 빈 글·사진 0장 = 지우기.
   const saveProductNote = async () => {
     if (!productNoteTarget) return;
     const t = productNoteTarget;
+    // 바뀐 게 없으면 저장하지 않는다 — 저장할 때마다 기록이 한 줄씩 쌓이고, 화면을 열 때 그 이력을 전부 읽는다(전송량).
+    const cur = productNotes[productNoteKey(t.viewerKey, t.productKey)];
+    if (
+      productNoteDraft === (cur?.noteText ?? "") &&
+      JSON.stringify(productNoteImagesDraft) === JSON.stringify(cur?.images ?? [])
+    ) {
+      setProductNoteTarget(null);
+      return;
+    }
     setSavingProductNote(true);
+    setProductNoteErr(null);
     setMessage(null);
     try {
       const res = await fetch(`/api/s/${encodeURIComponent(slug)}/product-note`, {
@@ -1159,7 +1171,8 @@ export default function DeliveryManager({
       setProductNoteTarget(null);
       setMessage({ type: "ok", text: empty ? `${t.productName} 메모를 지웠어요.` : `${t.productName} 메모를 저장했어요.` });
     } catch {
-      setMessage({ type: "err", text: "상품 메모 저장 실패. 잠시 후 다시 저장해 주세요." });
+      // 창이 열린 채라 위쪽 안내는 가려진다 — 창 안에 보여 준다.
+      setProductNoteErr("저장하지 못했어요. 잠시 후 다시 눌러 주세요.");
     } finally {
       setSavingProductNote(false);
     }
@@ -1662,7 +1675,7 @@ export default function DeliveryManager({
         </div>
       ) : null}
 
-      {editorScope?.final ? <FinalDeliveryView design={editorScope.design} rows={sheetRows} initialMonth={editorScope.month} disabled={loadingOps || !periodLoaded || savingProgress} onChange={editFinalRow} onChangeMany={(cs)=>editFinalRows(cs.map(({r,n})=>({row:r,count:n})))} onNote={openNote} noteLabel={nameOn ? "메모·이름" : "메모"} tabs={fanTabs} productNotes={productNotes} onProductNote={loadingOps ? undefined : openProductNote}/> : null}
+      {editorScope?.final ? <FinalDeliveryView design={editorScope.design} rows={sheetRows} initialMonth={editorScope.month} disabled={loadingOps || !periodLoaded || savingProgress} onChange={editFinalRow} onChangeMany={(cs)=>editFinalRows(cs.map(({r,n})=>({row:r,count:n})))} onNote={openNote} noteLabel={nameOn ? "메모·이름" : "메모"} tabs={fanTabs} productNotes={productNotes} onProductNote={loadingOps || !periodLoaded ? undefined : openProductNote}/> : null}
       <details open={editorScope?.final ? undefined : true}>
       {editorScope?.final ? <summary className={styles.fieldHint}>추가 배송 도구 · 상품별 합계 · 일괄 처리 · 숨김/복구 · 상세 메모</summary> : null}
       <>
@@ -2743,6 +2756,7 @@ export default function DeliveryManager({
                 autoFocus
               />
             </MemoImageAttach>
+            {productNoteErr ? <p className={styles.fieldErr}>{productNoteErr}</p> : null}
             <div className={styles.modalActions}>
               <button
                 type="button"

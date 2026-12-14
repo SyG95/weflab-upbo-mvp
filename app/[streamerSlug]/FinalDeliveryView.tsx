@@ -149,7 +149,7 @@ export default function FinalDeliveryView({
   productNotes,
   onProductNote,
 }: {
-  // 상품 메모(열쇠 = productNoteKey(viewerKey, productKey)). onProductNote 가 없으면(운영 저장값 로딩 중) 메모 칸을 그리지 않는다.
+  // 상품 메모(열쇠 = productNoteKey(viewerKey, productKey)). onProductNote 가 없으면(운영 저장값 로딩 중·실패) 메모 칸을 그리지 않는다.
   productNotes?: Record<string, ProductNote>;
   onProductNote?: (t: ProductNoteTarget) => void;
   // 메모 버튼 글자 — 시청자 이름 표시를 켠 시트는 "메모·이름"(DeliveryManager 가 정해 준다).
@@ -390,7 +390,9 @@ export default function FinalDeliveryView({
 
   // 상품 메모 칸(상품 이름 옆 빈자리) — 메모가 있으면 앞부분을, 없으면 옅은 "+ 메모" 를 보여 주고 누르면 메모 창.
   const productNoteEl = (r: FinalDeliveryRow) => {
-    if (!onProductNote) return null;
+    // 운영 저장값을 못 불러왔으면(기존 메모를 모르는 상태) 그리지 않는다 — 빈 칸에 새로 써서 기존 메모를 덮지 않게.
+    // 상품명이 비면 열쇠가 서버 검사에 걸리므로 그리지 않는다.
+    if (!onProductNote || !r.it.itemName) return null;
     const productKey = productGroupKey(r);
     const note = productNotes?.[productNoteKey(r.v.key, productKey)];
     const preview = note ? productNotePreview(note.noteText, 28) || `사진 ${note.images.length}장` : '';

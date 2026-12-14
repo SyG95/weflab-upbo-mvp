@@ -1898,14 +1898,16 @@ async function maybeCompactDeliveryCheckpoint(streamerId: string): Promise<void>
   }
 }
 
-export async function getOperatorState(slug: string) {
+// opts.productNotes=false: 상품 메모를 읽지 않는다(관리자 대시보드처럼 배송 숫자만 쓰는 곳 — 불필요한 읽기와,
+// 메모 읽기 실패에 배송 숫자까지 끌려가는 일을 막는다).
+export async function getOperatorState(slug: string, opts: { productNotes?: boolean } = {}) {
   const streamer = await requireStreamer(slug);
   const [viewerNotes, deliveryProgress, deliveryAssignments, deliveryPeriod, productNotes] = await Promise.all([
     getViewerNotes(streamer.id),
     getDeliveryProgress(streamer.id),
     getDeliveryAssignments(streamer.id),
     getDeliveryPeriodConfig(streamer.id),
-    getProductNotes(streamer.id),
+    opts.productNotes === false ? Promise.resolve([] as ProductNote[]) : getProductNotes(streamer.id),
   ]);
   // productNotes = 배송관리 상품 메모(관리자 전용) — 공개 경로(getStreamerState)에는 싣지 않는다.
   return { viewerNotes, deliveryProgress, deliveryAssignments, deliveryPeriod, productNotes };
