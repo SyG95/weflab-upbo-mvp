@@ -8,6 +8,20 @@ export function shouldShowRouletteTabs(parts: readonly RouletteTabPart[]): boole
   return realCount >= 2 || (realCount === 1 && hasSupplemental);
 }
 
+// "전체" 칩(스트리머 설정 rouletteAll, 2026-12-14): 룰렛 탭 맨 앞에 정가 외 룰렛을 합친 탭을 하나 더한다.
+// 정가(__fixed__)는 "룰렛 탭 끔" 화면과 같은 규칙으로 따로 둔다(기타 __other__ 는 합친다).
+// 합칠 룰렛이 둘 이상일 때만 — 하나뿐이면 "전체"가 그 룰렛과 똑같아 칩만 늘어난다. 끄면 입력 그대로.
+export function prependAllRouletteTab<P extends RouletteTabPart>(
+  parts: readonly P[],
+  enabled: boolean,
+  makeAll: (nonFixed: P[]) => P,
+): P[] {
+  if (!enabled) return [...parts];
+  const nonFixed = parts.filter((part) => part.key !== "__fixed__");
+  if (nonFixed.length < 2) return [...parts];
+  return [makeAll(nonFixed), ...parts];
+}
+
 export type ProbabilityFamilyItem = {
   itemName: string;
   probability: number;

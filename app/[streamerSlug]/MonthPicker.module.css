@@ -5,3 +5,6 @@
 
 /* 축 꼬리표 "언제"(2026-09-21 B2) — 기존 .label 과 달리 600px 이하에서도 숨기지 않는다. */
 .axisCaption{font-size:11px;font-weight:800;letter-spacing:.02em;color:var(--muted);white-space:nowrap}
+
+/* 화면 안 이동 대기 표시(2026-12-14) — 월을 누른 뒤 서버 응답까지 월 줄만 흐리게. */
+.panel[data-pending] .controls { opacity: 0.55; transition: opacity 0.12s; cursor: progress; }

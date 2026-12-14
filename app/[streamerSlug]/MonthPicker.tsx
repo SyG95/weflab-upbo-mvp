@@ -1,14 +1,19 @@
 'use client';
+import { useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import styles from './MonthPicker.module.css';
 import { monthLabel, monthsForSelect, type DesignId } from '../../lib/designPreview';
 import type { MonthlyTotal } from '../../lib/fanMonthly';
 export default function MonthPicker({months,selected,reflect,total,etcCount,unavailable,design='c1',products=[],product=''}:{slug:string;months:string[];selected:string;reflect:boolean;total:MonthlyTotal;etcCount:number;unavailable:boolean;query:Record<string,string>;design?:DesignId;products?:string[];product?:string}){
- const change=(key:string,value:string)=>{const p=new URLSearchParams(window.location.search);p.set(key,value);p.delete('tab');window.location.href=`${window.location.pathname}?${p}`;};
+ const router=useRouter();
+ // 전체 새로고침(window.location.href) 대신 화면 안 이동(2026-12-14) — 주소·뒤로 가기는 그대로, 스크롤 유지.
+ const [pending,startNav]=useTransition(); // 서버 응답 기다리는 동안 월 줄을 흐리게(누름 표시)
+ const change=(key:string,value:string)=>{const p=new URLSearchParams(window.location.search);p.set(key,value);p.delete('tab');startNav(()=>router.push(`${window.location.pathname}?${p}`,{scroll:false}));};
  const selectMonths=monthsForSelect(months);
  const select=<select aria-label="발생 월 선택" value={selected} onChange={e=>change('month',e.target.value)}><option value="all">전체 기간</option>{selectMonths.map(m=><option value={m} key={m}>{monthLabel(m)}{!months.includes(m)?' · 기록 없음':''}</option>)}{selected!=='all'&&selected!=='etc'&&!selectMonths.includes(selected)&&<option value={selected}>{monthLabel(selected)} · 기록 없음</option>}<option value="etc">날짜 없음 ({etcCount})</option></select>;
  const selectedIndex=months.indexOf(selected);
  const rail=<nav className={styles.rail} aria-label="월 선택">{(design==='final'||design.startsWith('ref-'))&&<button aria-label="이전 기록 월" disabled={selectedIndex<0||selectedIndex>=months.length-1} onClick={()=>change('month',months[selectedIndex+1])}>‹</button>}{['all',...months.slice(0,4),'etc'].map(m=><button key={m} title={monthLabel(m)} aria-pressed={m===selected} onClick={()=>change('month',m)}>{m==='all'?'전체':m==='etc'?'날짜 없음':`${m.slice(0,4)!==months[0]?.slice(0,4)?m.slice(0,4)+'.':''}${Number(m.slice(5))}월`}</button>)}{months.length>4&&select}{(design==='final'||design.startsWith('ref-'))&&<button aria-label="다음 기록 월" disabled={selectedIndex<=0} onClick={()=>change('month',months[selectedIndex-1])}>›</button>}</nav>;
- return <section className={styles.panel} data-design={design} aria-label="발생 월별 업보">
+ return <section className={styles.panel} data-design={design} data-pending={pending?"":undefined} aria-busy={pending||undefined} aria-label="발생 월별 업보">
   <div className={styles.controls}>
    <span className={styles.axisCaption}>언제</span>
    {design==='c2'||design==='l2'||(design==='final'||design.startsWith('ref-'))?rail:select}
