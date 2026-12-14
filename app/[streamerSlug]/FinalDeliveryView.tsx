@@ -9,6 +9,7 @@ import { AGE_OLD_DAYS, ageDaysFrom } from '../../lib/deliveryAge';
 import { splitMonthGroups, summarizeProducts } from '../../lib/deliverySummary';
 import { groupRowsByProduct, planGroupCounts, productGroupKey } from '../../lib/deliveryGroup';
 import { soopStationUrl } from '../../lib/soopStation';
+import { productNoteKey, productNotePreview, type ProductNote } from '../../lib/productNote';
 import { MIN_BULK_SEARCH_LEN, NO_TAB, effectiveTabSelection, inTabs, listTabChips, planBulkComplete, type TabDef } from '../../lib/deliveryTabBulk';
 import s from './FinalDelivery.module.css';
 
@@ -21,6 +22,15 @@ export type FinalDeliveryRow = {
 };
 
 type PeopleSort = 'overdue' | 'remaining' | 'name';
+// 상품 메모 창을 열 대상(시청자 × 상품). productKey = 합친 줄 열쇠(productGroupKey).
+export type ProductNoteTarget = {
+  viewerKey: string;
+  productKey: string;
+  who: string;
+  fanId: string;
+  productName: string;
+  isFixed: boolean;
+};
 // 시청자별 표 "같은 상품 합쳐 보기"(sy 12/14) — 켜고 끈 값은 그 브라우저에만 기억(운영 DB 쓰기 없음).
 const MERGE_STORAGE_KEY = 'upbo-delivery-merge-products';
 // 탭 목록 기본값 — 매번 새 배열이 되지 않게 모듈 상수(탭 버튼 계산이 그릴 때마다 다시 돌지 않게).
@@ -136,7 +146,12 @@ export default function FinalDeliveryView({
   noteLabel = '메모',
   design = 'final',
   tabs = NO_TABS,
+  productNotes,
+  onProductNote,
 }: {
+  // 상품 메모(열쇠 = productNoteKey(viewerKey, productKey)). onProductNote 가 없으면(운영 저장값 로딩 중) 메모 칸을 그리지 않는다.
+  productNotes?: Record<string, ProductNote>;
+  onProductNote?: (t: ProductNoteTarget) => void;
   // 메모 버튼 글자 — 시청자 이름 표시를 켠 시트는 "메모·이름"(DeliveryManager 가 정해 준다).
   noteLabel?: string;
   design?: string;
@@ -373,6 +388,36 @@ export default function FinalDeliveryView({
     return isPending(r) && t !== null ? ageDaysFrom(t, nowMs) : null;
   };
 
+  // 상품 메모 칸(상품 이름 옆 빈자리) — 메모가 있으면 앞부분을, 없으면 옅은 "+ 메모" 를 보여 주고 누르면 메모 창.
+  const productNoteEl = (r: FinalDeliveryRow) => {
+    if (!onProductNote) return null;
+    const productKey = productGroupKey(r);
+    const note = productNotes?.[productNoteKey(r.v.key, productKey)];
+    const preview = note ? productNotePreview(note.noteText, 28) || `사진 ${note.images.length}장` : '';
+    const who = r.v.fanNickname || r.v.fanId;
+    return (
+      <button
+        type="button"
+        className={note ? s.pnoteOn : s.pnote}
+        title={note ? note.noteText || '사진 메모' : '이 상품에 메모 달기'}
+        aria-label={`${who} ${r.it.itemName} 상품 메모${note ? ` — ${preview}` : ' 달기'}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onProductNote({
+            viewerKey: r.v.key,
+            productKey,
+            who,
+            fanId: r.v.fanId,
+            productName: r.it.itemName,
+            isFixed: r.it.amountRangeLabel === '정가',
+          });
+        }}
+      >
+        {note ? preview : '+ 메모'}
+      </button>
+    );
+  };
+
   // 낱개 줄(후원 한 건). child = 합친 줄을 펼쳤을 때 그 아래 들여 보이는 줄.
   const rowEl = (r: FinalDeliveryRow, showViewer: boolean, child = false) => {
     const age = rowAge(r);
@@ -417,6 +462,8 @@ export default function FinalDeliveryView({
         <td className={s.product}>
           {r.it.itemName}
           <span className={s.tag}>{r.it.amountRangeLabel || '분류 없음'}</span>
+          {/* 펼친 낱개 줄은 위 합친 줄과 같은 메모라 다시 그리지 않는다. */}
+          {!child && productNoteEl(r)}
         </td>
         <td>{r.ref.quantity}</td>
         <td>
@@ -498,6 +545,7 @@ export default function FinalDeliveryView({
               <span className={s.groupCount}>{rs.length}건</span>
             </button>
             <span className={s.tag}>{labels}</span>
+            {productNoteEl(rs[0])}
           </td>
           <td>{total}</td>
           <td>

@@ -122,3 +122,13 @@ button.chip{font:inherit;font-size:12px;color:inherit;cursor:pointer}
 button.chip:hover{border-color:var(--stamp,#be547f)}
 button.chip[aria-pressed=true]{background:var(--stamp-soft,#fcecf3);border-color:var(--stamp,#be547f);color:var(--stamp,#be547f)}
 .productSel{display:inline-flex;align-items:center;gap:5px;max-width:100%;border:1px solid var(--stamp,#be547f);border-radius:5px;background:var(--stamp-soft,#fcecf3);color:var(--stamp,#be547f);padding:6px 9px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ── 상품 메모(2026-12-14 문의 + sy A안): 상품 이름 옆 빈자리. 없으면 옅은 "+ 메모"(줄에 마우스를 올리면 진해짐), 있으면 메모 앞부분. ── */
+.pnote,.pnoteOn{margin-left:8px;border:0;background:none;padding:2px 4px;font:inherit;font-size:11px;font-weight:400;line-height:1.3;vertical-align:baseline;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;border-radius:4px}
+.pnote{color:var(--muted);opacity:.45}
+.table tr:hover .pnote,.pnote:focus-visible{opacity:1}
+.pnote:hover{color:var(--stamp,#be547f)}
+.pnoteOn{color:var(--ink,#382d35);background:var(--stamp-soft,#fcecf3);border:1px solid var(--paper-line)}
+.pnoteOn:hover{border-color:var(--stamp,#be547f)}
+/* 폰: 상품 칸이 좁아 세트 표시가 길면 같은 줄의 메모가 잘린다 → 상품명 아랫줄로. */
+@media(max-width:680px){.pnote,.pnoteOn{display:block;margin:3px 0 0;max-width:100%;padding:1px 4px}.pnote{opacity:.7;padding-left:0}}
