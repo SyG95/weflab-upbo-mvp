@@ -111,7 +111,7 @@ import { AdminCollapseProvider, CollapsibleCard } from "./AdminCollapse";
 import ShowcasePosterRail from "./ShowcasePosterRail";
 import NoticeLead from "./NoticeLead";
 import { sheetAdminAccessState } from "../../lib/sheetAdminAuth";
-import { shouldShowRouletteTabs, splitProbabilityFamilies } from "../../lib/fanRouletteView";
+import { prependAllRouletteTab, shouldShowRouletteTabs, splitProbabilityFamilies } from "../../lib/fanRouletteView";
 import {
   OTHER_TAB_KEY,
   insertPastAfterRoulettes,
@@ -1234,6 +1234,8 @@ function flattenGroups(
 //    viewers.length > 0 과 같다(전체 기간 결과 바이트 동일 — 불변 조건 1).
 //  - forceFlat(스트리머가 "룰렛 탭" 축을 끈 경우): 정가(__fixed__) 외 파트를 "전체" 하나로 합친다.
 //    정가가 있으면 "전체 | 정가" 두 탭, 없으면 탭 없음(기존 평면 경로 그대로).
+//  - withAllTab(스트리머 설정 rouletteAll, 2026-12-14): 룰렛 탭은 그대로 두고 맨 앞에 "전체"를 더한다
+//    (prependAllRouletteTab). 기본 false = 종전과 동일. 관리자 "팬 탭 이름" 목록(2047행 근처)은 넘기지 않는다.
 type FanRouletteGroup = { key: string; label: string; viewers: ViewerSummary[]; anyViewers: boolean };
 function computeFanRouletteTabs(
   state: StreamerState,
@@ -1243,6 +1245,7 @@ function computeFanRouletteTabs(
   status: MonthlyStatus = "all",
   assignments: DeliveryAssignment[] | null = [],
   forceFlat = false,
+  withAllTab = false,
 ): {
   previewRows: DesignRow[];
   monthlyHoldings: ViewerHolding[];
@@ -1289,8 +1292,12 @@ function computeFanRouletteTabs(
     ? [{ key: "__all__", label: "전체", holdings: flattenGroups(nonFixed) }, ...parts.filter(p => p.key === "__fixed__")]
     : parts;
   const showRouletteTabs = forceFlat ? flatParts.length >= 2 && flatParts.some(p => p.key === "__all__") : shouldShowRouletteTabs(parts);
+  // 룰렛 탭을 켠 채 "전체" 칩도 켠 시트: 맨 앞에 정가 외 룰렛을 합친 "전체" 탭(키는 탭 끔 화면과 같은 __all__).
+  const tabParts = forceFlat
+    ? flatParts
+    : prependAllRouletteTab(parts, withAllTab, (ns) => ({ key: "__all__", label: "전체", holdings: flattenGroups(ns) }));
   const groups: FanRouletteGroup[] = showRouletteTabs
-    ? flatParts.map(p => toGroup(p.key, p.label, p.holdings))
+    ? tabParts.map(p => toGroup(p.key, p.label, p.holdings))
     : [toGroup("__all__", "전체", monthlyHoldings)];
   const previewRows: DesignRow[] = parts.flatMap(p => p.holdings.flatMap(owner => owner.items.map((item,i) => ({id:`${p.key}:${owner.key}:${item.entryId}:${i}`,ownerId:owner.key,ownerName:owner.ownerName,item:item.itemName,group:p.label,month:monthOf(item),date:monthOf(item)!=="etc" && item.recordedAtMs ? new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",year:"2-digit",month:"2-digit",day:"2-digit"}).format(item.recordedAtMs) : "날짜 없음",timestamp:item.recordedAtMs,quantity:item.quantity,done:allocated.get(item)??0}))));
   return { showRouletteTabs, groups, allEntries, deliveryMode, monthlyHoldings, allocated, previewRows, viewerNames };
@@ -1453,7 +1460,7 @@ function FanView({
   // 룰렛 탭 계산에 실제로 넣는 월(옛 시안 l3/l4/h4 는 종전대로 전체). keepEmpty 는 이 값이 월일 때만.
   const tabMonth = activeTab === "ledger" && !["l3","l4","h4"].includes(design) ? effectiveMonth : "all";
   const { showRouletteTabs, groups: computedRouletteGroups, allEntries, deliveryMode, monthlyHoldings, allocated, previewRows, viewerNames } =
-    computeFanRouletteTabs(state, rouletteIndex, excludedNames, tabMonth, activeTab === "ledger" ? monthlyStatus : "all", monthlyAssignments, !axis.rouletteTabs);
+    computeFanRouletteTabs(state, rouletteIndex, excludedNames, tabMonth, activeTab === "ledger" ? monthlyStatus : "all", monthlyAssignments, !axis.rouletteTabs, axis.rouletteAll);
   const months = [...new Set(monthlyHoldings.flatMap(v => v.items.map(monthOf)))].filter(m => m !== "etc").sort().reverse();
   const monthlyTotal = summarizeMonth(monthlyHoldings, allocated, effectiveMonth);
   const etcTotal = summarizeMonth(monthlyHoldings, allocated, "etc");

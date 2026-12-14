@@ -2,6 +2,7 @@
 
 // 관리자용 "팬 화면 구분 축" 설정(2026-09-21). 팬 화면의 두 축 — "언제"(월별 보기 레일)와
 // "어느 룰렛"(룰렛 탭) — 을 스트리머별로 켜고 끈다. 기본 둘 다 켬이라 바꾸지 않으면 종전 화면 그대로.
+// 2026-12-14: 룰렛 탭 맨 앞 "전체" 칩(rouletteAll, 기본 끔)을 같은 저장에 더했다.
 // fetch/저장/새로고침 패턴은 FanDeliveryModeForm 을 따른다(POST → 메시지 → router.refresh()).
 
 import { useState } from "react";
@@ -19,6 +20,11 @@ const ROWS: { key: keyof FanAxisPrefs; label: string; desc: string }[] = [
     key: "rouletteTabs",
     label: "룰렛 탭(어느 룰렛) 보이기",
     desc: "끄면 룰렛 구분 없이 한 목록으로 보여요. 정가 기록만 따로 탭이 남아요.",
+  },
+  {
+    key: "rouletteAll",
+    label: "룰렛 탭 맨 앞에 \"전체\" 칩 두기",
+    desc: "켜면 룰렛별 칩은 그대로 두고 맨 앞에 모든 룰렛을 합친 \"전체\"가 생겨요. 팬이 처음 들어오면 \"전체\"가 골라져 있어요. 정가 기록은 지금처럼 따로예요. 룰렛 탭을 끄면 쓰이지 않아요.",
   },
 ];
 

@@ -424,10 +424,12 @@ export function normalizeFanDeliveryReflect(raw: unknown): FanDeliveryReflect {
 // ── 팬 화면 구분 축(스트리머별, 2026-09-21) ───────────────────────────────
 // monthRail    : "언제" 축(월별 보기 레일). 끄면 월 쿼리를 무시하고 항상 전체 기간, 월별 잔여 수치도 안 보인다.
 // rouletteTabs : "어느 룰렛" 축(룰렛 탭). 끄면 룰렛 구분 없이 한 목록, 정가만 따로("전체 | 정가").
-// 기본 둘 다 켬 = 종전 화면과 동일. 저장은 audit_logs 오버레이 최신 1건(fan_axis_updated, payload.axis).
-export type FanAxisPrefs = { monthRail: boolean; rouletteTabs: boolean };
+// rouletteAll  : 룰렛 탭 맨 앞에 "전체" 칩(정가 외 룰렛을 합쳐 보기)을 더할지. 기본 끔(2026-12-14 sy, 스트리머 요청
+//                "날짜처럼 룰렛도 전체를 볼 수 있게" — 원하는 시트만 켠다). 켜면 처음 들어올 때 "전체"가 골라진다.
+// 기본 monthRail·rouletteTabs 켬, rouletteAll 끔 = 종전 화면과 동일. 저장은 audit_logs 오버레이 최신 1건(fan_axis_updated, payload.axis).
+export type FanAxisPrefs = { monthRail: boolean; rouletteTabs: boolean; rouletteAll: boolean };
 
-export const DEFAULT_FAN_AXIS_PREFS: FanAxisPrefs = { monthRail: true, rouletteTabs: true };
+export const DEFAULT_FAN_AXIS_PREFS: FanAxisPrefs = { monthRail: true, rouletteTabs: true, rouletteAll: false };
 
 // 불리언이 아닌 값(누락·문자열·null 등)은 그 항목만 기본값으로. 객체가 아니면 전부 기본값.
 export function normalizeFanAxisPrefs(raw: unknown): FanAxisPrefs {
@@ -435,6 +437,7 @@ export function normalizeFanAxisPrefs(raw: unknown): FanAxisPrefs {
   return {
     monthRail: typeof o.monthRail === "boolean" ? o.monthRail : DEFAULT_FAN_AXIS_PREFS.monthRail,
     rouletteTabs: typeof o.rouletteTabs === "boolean" ? o.rouletteTabs : DEFAULT_FAN_AXIS_PREFS.rouletteTabs,
+    rouletteAll: typeof o.rouletteAll === "boolean" ? o.rouletteAll : DEFAULT_FAN_AXIS_PREFS.rouletteAll,
   };
 }
 
