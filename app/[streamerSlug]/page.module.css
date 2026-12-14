@@ -4314,3 +4314,7 @@
     border-radius: 24px;
   }
 }
+
+/* 화면 안 이동 대기 표시(2026-12-14, LinkPendingMark) — 누른 탭·칩만 잠깐 흐리게. 표시 자체는 크기 0. */
+.linkPendingMark { display: none; }
+a:has(> .linkPendingMark[data-pending]) { opacity: 0.55; transition: opacity 0.12s; cursor: progress; }

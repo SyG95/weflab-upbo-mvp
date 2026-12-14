@@ -7,6 +7,7 @@ import MonthPicker from "./MonthPicker";
 // 동적 페이지라 미리 받기는 어차피 안 되고(문서: loading.js 없으면 prefetch 없음) 서버 요청 수가 늘지 않게
 // prefetch={false} 를 명시, 칩 줄에서 누르니 위로 튀지 않게 scroll={false}.
 import Link from "next/link";
+import LinkPendingMark from "./LinkPendingMark";
 import {
   applyViewerNamesToHoldings,
   buildViewerNameIndex,
@@ -1575,6 +1576,7 @@ function FanView({
                 >
                   <span>{g.label}</span>
                   <span className={styles.railRouletteCount}>{g.viewers.length}명</span>
+                  <LinkPendingMark />
                 </Link>
               ))}
             </div>
@@ -1609,6 +1611,7 @@ function FanView({
             <input type="hidden" name="sfk" value={sigKind} />
           ) : null}
           <input
+            key={searchQuery}
             defaultValue={searchQuery}
             name="q"
             placeholder="예: 닉네임 또는 계정ID 일부"
@@ -1656,12 +1659,14 @@ function FanView({
               href={`${tabHref(slug, "ledger", searchQuery)}${searchQuery ? monthSuffix : monthSuffix.replace(/^&/, "?")}`}
             >
               업보 목록
+              <LinkPendingMark />
             </Link>
             <Link prefetch={false} scroll={false}
               className={activeTab === "history" ? styles.tabActiveLink : styles.tabLink}
               href={`${tabHref(slug, "history", searchQuery)}${monthSuffix}`}
             >
               획득 기록
+              <LinkPendingMark />
             </Link>
             {showCouponTab ? (
               <Link prefetch={false} scroll={false}
@@ -1669,6 +1674,7 @@ function FanView({
                 href={`${tabHref(slug, "coupon", searchQuery)}${monthSuffix}`}
               >
                 {couponLabel}
+                <LinkPendingMark />
               </Link>
             ) : null}
           </div>
@@ -1696,6 +1702,7 @@ function FanView({
               >
                 {g.label}
                 <span className={styles.rouletteTabCount}>{g.viewers.length}</span>
+                <LinkPendingMark />
               </Link>
             ))}
           </div>
@@ -1712,6 +1719,7 @@ function FanView({
                 <Link prefetch={false} scroll={false} key={k} className={k === sigKind ? styles.sigSubTabActive : styles.sigSubTab} href={href}>
                   {SIG_KIND_NAME[k]}
                   <span className={styles.rouletteTabCount}>{n}</span>
+                  <LinkPendingMark />
                 </Link>
               );
             })}
