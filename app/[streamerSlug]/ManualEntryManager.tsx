@@ -169,6 +169,74 @@ type ItemChoice = {
 };
 
 // "직접 입력"(룰렛확률표에 없는 상품) 선택지 sentinel — 교환 모달(ItemEventManager)과 동일 패턴.
+// 개수 직접 입력칸(문의 12/14 — −/+ 버튼만으로는 큰 수를 넣기 힘들다). 치는 동안의 글자는 칸이 따로 들고 있고,
+// 숫자가 들어 있을 때만 받는다(빈 칸=1 로 바꾸면 "12" 를 치려다 지운 순간 1 이 되어 버린다).
+// commit="change": 치는 즉시 반영(추가 폼 — 서버 저장 없음).
+// commit="blur": 칸을 벗어나거나 Enter 를 칠 때 한 번만 반영(목록 — 반영마다 서버 저장이라 "1"→"12" 두 번 저장 방지).
+// Esc 는 원래 값으로 되돌린다.
+const COUNT_MAX = 9999;
+function CountInput({
+  value,
+  disabled,
+  label,
+  commit,
+  onCommit,
+}: {
+  value: number;
+  disabled?: boolean;
+  label: string;
+  commit: "change" | "blur";
+  onCommit: (n: number) => void;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const parse = (raw: string): number | null => {
+    if (raw.trim() === "") return null;
+    const n = Math.trunc(Number(raw));
+    if (!Number.isFinite(n)) return null;
+    return Math.max(1, Math.min(COUNT_MAX, n));
+  };
+  const finish = (raw: string | null) => {
+    setText(null);
+    if (commit !== "blur" || raw === null) return;
+    const n = parse(raw);
+    if (n !== null && n !== value) onCommit(n);
+  };
+  // 즉시 반영 칸은 −/+ 로 값이 바뀌면(칸에 커서가 있어도) 바뀐 값을 보여 준다 — 치는 중 빈 칸만 글자 그대로.
+  const shown =
+    text === null ? String(value) : commit === "change" && text.trim() !== "" && parse(text) !== value ? String(value) : text;
+  return (
+    <input
+      className={styles.dmCountInput}
+      type="number"
+      inputMode="numeric"
+      min={1}
+      max={COUNT_MAX}
+      step={1}
+      value={shown}
+      disabled={disabled}
+      aria-label={label}
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        if (commit === "change") {
+          const n = parse(raw);
+          if (n !== null) onCommit(n);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          setText(null);
+        }
+      }}
+      onBlur={() => finish(text)}
+    />
+  );
+}
+
 const CUSTOM_ITEM = "__custom__";
 // "정가 시그니처" sentinel — 나눠 낸 후원 등 수집기(단일 후원 갯수 일치)가 못 잡은 정가를 손으로 넣는다.
 // 자동 정가기록과 같은 모양(itemName `정가 N개`, 확률 0, 라벨 "정가")으로 저장해야 팬 화면 정가 탭에서 합산된다.
@@ -1019,10 +1087,10 @@ export default function ManualEntryManager({
             >
               −
             </button>
-            <span className={styles.dmCountDone}>{count}</span>
+            <CountInput value={count} label="개수 직접 입력" commit="change" onCommit={setCount} />
             <button
               type="button"
-              onClick={() => setCount((c) => Math.min(9999, c + 1))}
+              onClick={() => setCount((c) => Math.min(COUNT_MAX, c + 1))}
               aria-label="개수 증가"
             >
               +
@@ -1148,7 +1216,14 @@ export default function ManualEntryManager({
                       >
                         −
                       </button>
-                      <span className={styles.dmCountDone}>{cnt}개</span>
+                      <CountInput
+                        value={cnt}
+                        disabled={busy}
+                        label={`${e.fanNickname || "이름 없음"} ${e.itemName} 개수 직접 입력 (Enter 로 저장)`}
+                        commit="blur"
+                        onCommit={(n) => changeCount(e.id, n)}
+                      />
+                      <span className={styles.fieldHint}>개</span>
                       <button
                         type="button"
                         onClick={() => changeCount(e.id, cnt + 1)}

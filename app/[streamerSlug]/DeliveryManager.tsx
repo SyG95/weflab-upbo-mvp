@@ -294,6 +294,7 @@ export default function DeliveryManager({
   archivedFanAt,
   entryCount,
   viewerNameMode = "off",
+  fanTabs = [],
 }: {
   slug: string;
   viewers: ViewerSummary[];
@@ -312,6 +313,8 @@ export default function DeliveryManager({
   archivedFanAt?: Record<string, string>;
   // 서버가 로드한 upbo_entries 총 건수 — 5,000건(조회 상한) 도달 시 시트 보기에 잘림 경고를 띄운다.
   entryCount?: number;
+  // 팬 화면 탭 목록(순서 그대로) — 배송 줄 조각의 ref.tab 이 이 목록의 자리. 배송 표 "탭 골라 보기"용(문의 12/14).
+  fanTabs?: Array<{ key: string; label: string }>;
 }) {
   const editorScope=useDeliveryEditorScope();
   // 이름 기능은 켠 시트에서만. 이름을 안 정했을 때 무엇으로 보이는지는 방식에 따라 다르다.
@@ -1599,7 +1602,7 @@ export default function DeliveryManager({
         </div>
       ) : null}
 
-      {editorScope?.final ? <FinalDeliveryView design={editorScope.design} rows={sheetRows} initialMonth={editorScope.month} disabled={loadingOps || !periodLoaded || savingProgress} onChange={editFinalRow} onChangeMany={(cs)=>editFinalRows(cs.map(({r,n})=>({row:r,count:n})))} onNote={openNote} noteLabel={nameOn ? "메모·이름" : "메모"}/> : null}
+      {editorScope?.final ? <FinalDeliveryView design={editorScope.design} rows={sheetRows} initialMonth={editorScope.month} disabled={loadingOps || !periodLoaded || savingProgress} onChange={editFinalRow} onChangeMany={(cs)=>editFinalRows(cs.map(({r,n})=>({row:r,count:n})))} onNote={openNote} noteLabel={nameOn ? "메모·이름" : "메모"} tabs={fanTabs}/> : null}
       <details open={editorScope?.final ? undefined : true}>
       {editorScope?.final ? <summary className={styles.fieldHint}>추가 배송 도구 · 상품별 합계 · 일괄 처리 · 숨김/복구 · 상세 메모</summary> : null}
       <>

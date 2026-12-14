@@ -106,3 +106,19 @@
 .root[data-refinement^="ref-"] .childRow .product{font-weight:400}
 .childRow:last-child td,.childRow+.groupRow td,.childRow+tr:not(.childRow) td{border-top:0}
 @media(max-width:680px){.childRow .product{padding-left:20px!important}}
+
+/* ── 탭 골라 보기 + 조건에 맞는 미완료 모두 완료(2026-12-14 문의): 달 버튼 줄과 같은 모양, 앞에 "탭" 글자. ── */
+.tabs{align-items:center;padding-top:0}
+.tabsLabel{flex:none;font-size:11px;color:var(--muted);padding-right:2px}
+.bulk{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 12px;padding:8px 10px;border:1px dashed var(--stamp,#be547f);border-radius:6px;font-size:12px;line-height:1.5}
+.bulk b{color:var(--stamp,#be547f);font-variant-numeric:tabular-nums}
+.bulk>span{min-width:0;flex:1 1 220px;overflow-wrap:anywhere}
+.bulkBtn,.bulkCancel{flex:none;border:1px solid var(--stamp,#be547f);border-radius:5px;padding:5px 10px;font-size:12px;white-space:nowrap}
+.bulkBtn{background:var(--stamp,#be547f);color:#fff}
+.bulkCancel{background:var(--surface);color:inherit;border-color:var(--paper-line)}
+
+/* ── 상품 칩 = 버튼(2026-12-14 sy): 누르면 모든 시청자의 그 상품만. 모양은 기존 칩 그대로, 고른 칩만 강조. ── */
+button.chip{font:inherit;font-size:12px;color:inherit;cursor:pointer}
+button.chip:hover{border-color:var(--stamp,#be547f)}
+button.chip[aria-pressed=true]{background:var(--stamp-soft,#fcecf3);border-color:var(--stamp,#be547f);color:var(--stamp,#be547f)}
+.productSel{display:inline-flex;align-items:center;gap:5px;max-width:100%;border:1px solid var(--stamp,#be547f);border-radius:5px;background:var(--stamp-soft,#fcecf3);color:var(--stamp,#be547f);padding:6px 9px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

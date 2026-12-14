@@ -6,9 +6,10 @@ import { monthLabel as fanMonthLabel } from '../../lib/designPreview';
 const monthLabel = (m: string) => (m === 'etc' ? '기타' : fanMonthLabel(m));
 import { resolveBucketId } from '../../lib/deliveryPeriod';
 import { AGE_OLD_DAYS, ageDaysFrom } from '../../lib/deliveryAge';
-import { splitMonthGroups, summarizeProducts } from '../../lib/deliverySummary';
+import { productKeyOf, splitMonthGroups, summarizeProducts } from '../../lib/deliverySummary';
 import { groupRowsByProduct, planGroupCounts } from '../../lib/deliveryGroup';
 import { soopStationUrl } from '../../lib/soopStation';
+import { inTabs, listTabChips, planBulkComplete } from '../../lib/deliveryTabBulk';
 import s from './FinalDelivery.module.css';
 
 export type FinalDeliveryRow = {
@@ -132,10 +133,13 @@ export default function FinalDeliveryView({
   onNote,
   noteLabel = '메모',
   design = 'final',
+  tabs = [],
 }: {
   // 메모 버튼 글자 — 시청자 이름 표시를 켠 시트는 "메모·이름"(DeliveryManager 가 정해 준다).
   noteLabel?: string;
   design?: string;
+  // 팬 화면 탭 목록(순서 그대로). 줄 조각의 ref.tab 이 이 목록의 자리 — "탭 골라 보기"용(문의 12/14).
+  tabs?: ReadonlyArray<{ key: string; label: string }>;
   rows: FinalDeliveryRow[];
   initialMonth: string;
   disabled: boolean;
@@ -147,6 +151,12 @@ export default function FinalDeliveryView({
   const [month, setMonth] = useState(initialMonth);
   const [view, setView] = useState<'viewers' | 'days' | 'sheet'>('viewers');
   const [search, setSearch] = useState('');
+  // 고른 팬 탭(여러 개 가능, 빈 = 모든 탭). 이번 화면에서만 기억 — 저장값 없음.
+  const [tabSel, setTabSel] = useState<Set<string>>(new Set());
+  // 상품 칩을 눌러 고른 상품(sy 12/14 — 칩을 버튼으로). 모든 시청자에서 그 상품 줄만 남긴다. 이번 화면에서만 기억.
+  const [productSel, setProductSel] = useState<{ key: string; name: string; isFixed: boolean } | null>(null);
+  // "조건에 맞는 미완료 모두 완료" 확인 단계(한 번 더 눌러야 초안에 반영).
+  const [bulkAsk, setBulkAsk] = useState(false);
   // 기본 = 미완료. 배송 화면의 일은 "남은 것"이라 잔여 0 시청자를 목록에서 뺀다(전체 상태는 선택).
   const [status, setStatus] = useState('pending');
   // 이번 세션에 손댄 줄(aKey) — 미완료 필터에서도 저장 전까지 자리 유지(완료 누르는 순간 줄이 사라져
@@ -193,13 +203,26 @@ export default function FinalDeliveryView({
 
   const refined = design.startsWith('ref-');
   const reviewView = view === 'sheet' || (refined && view === 'days');
+  // 탭·상품을 고르면 달 버튼 숫자·잔여 합계도 그 기준으로 바뀐다(보이는 표와 숫자가 어긋나지 않게).
+  const tabRows = useMemo(
+    () =>
+      tabSel.size || productSel
+        ? rows.filter((r) => inTabs(r, tabSel) && (!productSel || productKeyOf(r) === productSel.key))
+        : rows,
+    [rows, tabSel, productSel],
+  );
   const monthGroups = useMemo(
-    () => groups(rows, monthOf).sort(([a], [b]) => (a === 'etc' ? 1 : b === 'etc' ? -1 : compareText(a, b))),
-    [rows],
+    () => groups(tabRows, monthOf).sort(([a], [b]) => (a === 'etc' ? 1 : b === 'etc' ? -1 : compareText(a, b))),
+    [tabRows],
   );
   // 잔여 0 달은 hidden — 단 지금 보고 있는 달은 절대 숨기지 않는다(마지막 건 완료·저장 순간 버튼이 사라지지 않게).
   const { shown: shownMonths, hidden: hiddenMonths } = useMemo(() => splitMonthGroups(monthGroups, month), [monthGroups, month]);
-  const monthRows = useMemo(() => rows.filter((r) => month === 'all' || monthOf(r) === month), [rows, month]);
+  const monthRows = useMemo(() => tabRows.filter((r) => month === 'all' || monthOf(r) === month), [tabRows, month]);
+  // 탭 버튼 숫자 = 지금 달의 전체 줄(탭 고르기 전) 기준 잔여.
+  const tabChips = useMemo(
+    () => listTabChips(rows.filter((r) => month === 'all' || monthOf(r) === month), tabs),
+    [rows, month, tabs],
+  );
   const filtered = useMemo(
     () =>
       monthRows.filter(
@@ -261,6 +284,7 @@ export default function FinalDeliveryView({
   const changeMonth = (m: string) => {
     setMonth(m);
     setTouched(new Set());
+    setBulkAsk(false);
     const p = new URLSearchParams(window.location.search);
     p.set('month', m);
     window.history.replaceState(null, '', `${window.location.pathname}?${p}`);
@@ -268,10 +292,49 @@ export default function FinalDeliveryView({
   const changeStatus = (v: string) => {
     setStatus(v);
     setTouched(new Set());
+    setBulkAsk(false);
   };
   const changeSearch = (v: string) => {
     setSearch(v);
     setTouched(new Set());
+    setBulkAsk(false);
+  };
+  // 탭 버튼: 누를 때마다 켜고 끈다(여러 개 함께). "모든 탭"(null)은 고른 것을 비운다.
+  const toggleTab = (key: string | null) => {
+    setTabSel((prev) => {
+      if (key === null) return new Set();
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    setTouched(new Set());
+    setBulkAsk(false);
+  };
+  // 상품 칩: 누르면 그 상품만, 다시 누르면(또는 툴바의 ✕) 풀린다.
+  const toggleProduct = (c: { key: string; name: string; isFixed: boolean } | null) => {
+    setProductSel((prev) => (c === null || prev?.key === c.key ? null : c));
+    setTouched(new Set());
+    setBulkAsk(false);
+  };
+  // 일괄 완료는 탭이나 검색으로 범위를 좁혔을 때만 — 조건 없이 "전부 완료"를 누르는 사고를 막는다.
+  const narrowed = tabSel.size > 0 || productSel !== null || search.trim() !== '';
+  const bulkPlan = useMemo(() => planBulkComplete(narrowed ? filtered : []), [narrowed, filtered]);
+  const bulkScopeText = [
+    monthLabel(month),
+    ...(tabSel.size ? [tabChips.filter((c) => tabSel.has(c.key)).map((c) => c.label).join(' · ')] : []),
+    ...(productSel ? [`${productSel.name}${productSel.isFixed ? '(정가)' : ''}`] : []),
+    ...(search.trim() ? [`검색 "${search.trim()}"`] : []),
+  ].join(' · ');
+  const applyBulk = () => {
+    setBulkAsk(false);
+    if (!bulkPlan.changes.length) return;
+    onChangeMany(bulkPlan.changes);
+    setTouched((prev) => {
+      const next = new Set(prev);
+      for (const c of bulkPlan.changes) next.add(c.r.aKey);
+      return next;
+    });
   };
   const edit = (r: FinalDeliveryRow, n: number) => {
     onChange(r, n);
@@ -522,7 +585,7 @@ export default function FinalDeliveryView({
         ))}
       </nav>
       <nav className={s.months} aria-label="발생 월 선택">
-        {monthButton('all', rows)}
+        {monthButton('all', tabRows)}
         {(showDoneMonths ? monthGroups : shownMonths).map(([m, rs]) => monthButton(m, rs))}
         {month !== 'all' && !monthGroups.some(([m]) => m === month) && monthButton(month, [])}
         {hiddenMonths.length > 0 && (
@@ -537,6 +600,28 @@ export default function FinalDeliveryView({
           </button>
         )}
       </nav>
+      {tabChips.length > 0 && (
+        <nav className={`${s.months} ${s.tabs}`} aria-label="팬 탭 골라 보기">
+          <span className={s.tabsLabel} title="팬 화면의 탭 기준이에요. 여러 개를 눌러 함께 볼 수 있어요.">
+            탭
+          </span>
+          <button type="button" aria-pressed={tabSel.size === 0} onClick={() => toggleTab(null)}>
+            모든 탭
+          </button>
+          {tabChips.map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              aria-pressed={tabSel.has(c.key)}
+              title={c.key === 'none' ? '팬 화면에 안 보이는 기록(보관한 룰렛 등)' : `${c.label} — 남은 ${c.remain}개 / 전체 ${c.total}개`}
+              onClick={() => toggleTab(c.key)}
+            >
+              {c.label}
+              <small>{c.remain > 0 ? `남은 ${c.remain}` : '완료'}</small>
+            </button>
+          ))}
+        </nav>
+      )}
       <div className={s.toolbar}>
         <input
           type="search"
@@ -545,6 +630,18 @@ export default function FinalDeliveryView({
           value={search}
           onChange={(e) => changeSearch(e.target.value)}
         />
+        {productSel && (
+          <button
+            type="button"
+            className={s.productSel}
+            onClick={() => toggleProduct(null)}
+            title="상품 고르기 풀기"
+            aria-label={`${productSel.name} 만 보기 풀기`}
+          >
+            상품: {productSel.name}
+            {productSel.isFixed ? ' (정가)' : ''} <span aria-hidden="true">✕</span>
+          </button>
+        )}
         <select aria-label="배송 상태 필터" value={status} onChange={(e) => changeStatus(e.target.value)}>
           <option value="pending">미완료</option>
           <option value="done">완료</option>
@@ -566,6 +663,33 @@ export default function FinalDeliveryView({
           {monthLabel(month)} · {qty(monthRows)}개 <span className={s.muted}>중</span> 잔여 <b>{qty(monthRows) - done(monthRows)}</b>
         </span>
       </div>
+      {narrowed && bulkPlan.changes.length > 0 && (
+        <div className={s.bulk} role="group" aria-label="조건에 맞는 미완료 한꺼번에 완료">
+          {!bulkAsk ? (
+            <>
+              <span>
+                지금 조건({bulkScopeText})의 미완료 <b>{bulkPlan.viewers}명 · {bulkPlan.quantity}개</b>
+              </span>
+              <button type="button" className={s.bulkBtn} disabled={disabled} onClick={() => setBulkAsk(true)}>
+                모두 완료로 바꾸기
+              </button>
+            </>
+          ) : (
+            <>
+              <span>
+                <b>{bulkPlan.viewers}명 · {bulkPlan.quantity}개</b>({bulkPlan.changes.length}건)를 완료로 바꿔요.
+                {bulkPlan.skippedNoId > 0 ? ` 계정ID 없는 ${bulkPlan.skippedNoId}건은 빼요.` : ''} 아래 «저장»을 눌러야 반영되고, 저장 전엔 «되돌리기»로 취소할 수 있어요.
+              </span>
+              <button type="button" className={s.bulkBtn} disabled={disabled} onClick={applyBulk}>
+                완료로 바꾸기
+              </button>
+              <button type="button" className={s.bulkCancel} onClick={() => setBulkAsk(false)}>
+                취소
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {reviewView && (
         <div className={s.review}>
           <label>
@@ -643,10 +767,18 @@ export default function FinalDeliveryView({
                     aria-label={`${selected.rs[0].v.fanNickname || selected.rs[0].v.fanId} 상품별 ${status === 'done' ? '완료' : '남은'} 수량 — 아래 표 기준`}
                   >
                     {productChips.map((c) => (
-                      <li key={c.key} className={s.chip} title={`총 ${c.total} · 완료 ${c.done} · 잔여 ${c.remain}`}>
-                        <span>{c.name}</span>
-                        {c.isFixed && <span className={s.chipTag}>정가</span>}
-                        <b>{status === 'done' ? c.done : c.remain}</b>
+                      <li key={c.key}>
+                        <button
+                          type="button"
+                          className={s.chip}
+                          aria-pressed={productSel?.key === c.key}
+                          title={`총 ${c.total} · 완료 ${c.done} · 잔여 ${c.remain} — ${productSel?.key === c.key ? '다시 누르면 모든 상품' : '누르면 모든 시청자의 이 상품만'}`}
+                          onClick={() => toggleProduct({ key: c.key, name: c.name, isFixed: c.isFixed })}
+                        >
+                          <span>{c.name}</span>
+                          {c.isFixed && <span className={s.chipTag}>정가</span>}
+                          <b>{status === 'done' ? c.done : c.remain}</b>
+                        </button>
                       </li>
                     ))}
                   </ul>

@@ -2045,6 +2045,25 @@ function AdminPanel({
   // 팬 탭 이름 관리 목록 = 카탈로그 전체가 아니라 "팬 화면에 실제 탭으로 구분 표시되는 룰렛"만(sy 2026-07-08).
   // 팬 화면과 동일 계산(computeFanRouletteTabs)을 공유해 목록이 항상 팬 탭과 일치한다.
   const { groups: fanTabGroups } = computeFanRouletteTabs(state, rouletteIndex, excludedNames);
+  // 배송관리 "탭 골라 보기"(문의 12/14): 배송 줄의 기록 조각마다 팬 화면과 같은 탭 판정을 붙인다.
+  // 배송 목록(holdings)을 팬 화면 함수 그대로 나눠, 조각(entryId)에 탭 순번만 싣는다(줄마다 탭 이름을 싣지 않아 가볍다).
+  // 표시 계산 전용 — 원본·저장값 불변. 탭에 안 잡힌 조각(보관 룰렛 등)은 tab 없음.
+  const deliveryTabParts = partitionHoldingsByRoulette(holdings, rouletteIndex);
+  const deliveryFanTabs = deliveryTabParts.map((p) => ({ key: p.key, label: p.label }));
+  {
+    const tabOfEntry = new Map<string, number>();
+    deliveryTabParts.forEach((p, i) => {
+      for (const vh of p.holdings) for (const it of vh.items) tabOfEntry.set(it.entryId, i);
+    });
+    for (const v of viewers) {
+      for (const it of v.items) {
+        for (const ref of it.refs ?? []) {
+          const t = tabOfEntry.get(ref.entryId);
+          if (t !== undefined) ref.tab = t;
+        }
+      }
+    }
+  }
   const fanTabByRid = new Map(fanTabManager.map((t) => [t.rid, t]));
   // 관리자 목록 = 팬 화면 탭 순서 그대로(정가/기타 자리 포함) — 드래그 편집의 초기 순서가 된다.
   // 정가/기타 탭은 팬 화면에 실제로 떴을 때만 이름칸을 보여준다(안 뜨는데 이름 받는 혼란 방지).
@@ -2179,6 +2198,7 @@ function AdminPanel({
               archivedFanAt={deliveryArchivedFanAt}
               entryCount={(state.upboEntries ?? []).length}
               viewerNameMode={viewerNameMode}
+              fanTabs={deliveryFanTabs}
             />;
 
   return (
@@ -2263,6 +2283,7 @@ function AdminPanel({
               archivedFanAt={deliveryArchivedFanAt}
               entryCount={(state.upboEntries ?? []).length}
               viewerNameMode={viewerNameMode}
+              fanTabs={deliveryFanTabs}
             />
             </IntegratedDelivery>
           ) : (

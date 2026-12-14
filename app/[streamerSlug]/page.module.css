@@ -2605,6 +2605,33 @@
   color: var(--ink);
 }
 
+/* 개수 직접 입력칸(수동기록 — 문의 12/14: −/+ 말고 숫자로도). 버튼 높이에 맞춘다. */
+.dmCountInput {
+  width: 64px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--paper-line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.dmCountInput::-webkit-outer-spin-button,
+.dmCountInput::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.dmCountInput:disabled {
+  opacity: 0.5;
+}
+
 .dmCountDone {
   color: #2f7d4f;
 }

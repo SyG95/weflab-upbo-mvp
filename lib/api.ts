@@ -697,6 +697,9 @@ export type AggItem = {
     recordedKind?: RecordedKind | null;
     recordedText?: string;
     amount?: number;
+    // 배송관리 "탭 골라 보기"(문의 12/14): 이 조각이 팬 화면에서 들어가는 탭의 순번(배송관리 fanTabs 목록의 자리).
+    // 팬 화면과 같은 판정(partitionHoldingsByRoulette)으로 붙인다. 없으면 팬 화면에 안 보이는 조각(보관 룰렛 등).
+    tab?: number;
   }>;
   // 다 배송됨(remaining_done 모드에서만): 개수는 0이지만 "배송완료"로 남겨 표시한다.
   done?: boolean;
