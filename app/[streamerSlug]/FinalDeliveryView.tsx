@@ -7,6 +7,7 @@ const monthLabel = (m: string) => (m === 'etc' ? '기타' : fanMonthLabel(m));
 import { resolveBucketId } from '../../lib/deliveryPeriod';
 import { AGE_OLD_DAYS, ageDaysFrom } from '../../lib/deliveryAge';
 import { splitMonthGroups, summarizeProducts } from '../../lib/deliverySummary';
+import { groupRowsByProduct, planGroupCounts } from '../../lib/deliveryGroup';
 import { soopStationUrl } from '../../lib/soopStation';
 import s from './FinalDelivery.module.css';
 
@@ -19,6 +20,8 @@ export type FinalDeliveryRow = {
 };
 
 type PeopleSort = 'overdue' | 'remaining' | 'name';
+// 시청자별 표 "같은 상품 합쳐 보기"(sy 12/14) — 켜고 끈 값은 그 브라우저에만 기억(운영 DB 쓰기 없음).
+const MERGE_STORAGE_KEY = 'upbo-delivery-merge-products';
 
 // 시각 출처 배지 — 후원 원문 시각(donate)은 배지 없음.
 const KIND_BADGE: Record<string, { label: string; title: string } | undefined> = {
@@ -77,11 +80,55 @@ function oldestPendingDays(rs: FinalDeliveryRow[], nowMs: number, isPend: (r: Fi
   return oldest === null ? null : ageDaysFrom(oldest, nowMs);
 }
 
+// 합친 줄 완료 수량 입력칸. 치는 동안의 글자는 칸이 따로 들고 있는다 — 빈 칸(지우고 새로 치는 중간)을
+// 0 으로 받으면 묶음 전체가 풀렸다가 오래된 순으로 다시 채워져 낱개로 골라 둔 완료·완료 시각이 바뀌고,
+// 빈 칸을 무시만 하면 칸이 옛 값으로 되돌아가 "2"를 쳐도 "12"가 된다(독립 검토 + 미러 실측 12/14).
+// 숫자가 들어 있을 때만 반영하고, 칸을 벗어나면 실제 값으로 되돌린다.
+function GroupCountInput({
+  value,
+  max,
+  disabled,
+  label,
+  className,
+  onCommit,
+}: {
+  value: number;
+  max: number;
+  disabled: boolean;
+  label: string;
+  className?: string;
+  onCommit: (n: number) => void;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <input
+      className={className}
+      type="number"
+      inputMode="numeric"
+      min={0}
+      max={max}
+      step={1}
+      value={text ?? String(value)}
+      disabled={disabled}
+      aria-label={label}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        if (raw.trim() === '') return;
+        const n = Number(raw);
+        if (Number.isFinite(n)) onCommit(Math.max(0, Math.min(max, Math.trunc(n))));
+      }}
+      onBlur={() => setText(null)}
+    />
+  );
+}
+
 export default function FinalDeliveryView({
   rows,
   initialMonth,
   disabled,
   onChange,
+  onChangeMany,
   onNote,
   noteLabel = '메모',
   design = 'final',
@@ -93,6 +140,8 @@ export default function FinalDeliveryView({
   initialMonth: string;
   disabled: boolean;
   onChange: (r: FinalDeliveryRow, n: number) => void;
+  // 합친 줄 입력 — 여러 낱개 줄을 한 번에(같은 장부 줄은 반드시 한 번에 고쳐야 앞 변경을 덮어쓰지 않는다).
+  onChangeMany: (changes: Array<{ r: FinalDeliveryRow; n: number }>) => void;
   onNote: (v: ViewerSummary) => void;
 }) {
   const [month, setMonth] = useState(initialMonth);
@@ -108,6 +157,34 @@ export default function FinalDeliveryView({
   const [review, setReview] = useState(false);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [unreviewed, setUnreviewed] = useState(false);
+  // 같은 상품 합쳐 보기(기본 켬) + 펼친 묶음(시청자 키·상품 키). 끄면 예전처럼 후원 한 건 = 한 줄.
+  const [merge, setMerge] = useState(true);
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let saved: string | null = null;
+    try {
+      saved = window.localStorage.getItem(MERGE_STORAGE_KEY);
+    } catch {
+      saved = null; // 저장소를 못 쓰는 브라우저는 기본값(합쳐 보기)
+    }
+    // 브라우저 저장소는 화면을 그린 뒤에만 읽을 수 있어 여기서 한 번 상태를 맞춘다.
+    if (saved === '0') setMerge(false);
+  }, []);
+  const changeMerge = (on: boolean) => {
+    setMerge(on);
+    try {
+      window.localStorage.setItem(MERGE_STORAGE_KEY, on ? '1' : '0');
+    } catch {
+      /* 기억만 못 할 뿐 화면은 바뀐다 */
+    }
+  };
+  const toggleOpen = (key: string) =>
+    setOpened((prev) => {
+      const n = new Set(prev);
+      if (n.has(key)) n.delete(key);
+      else n.add(key);
+      return n;
+    });
   // 완료된 달(잔여 0) 버튼은 기본 숨김(포로미 2026-09-22). 토글로 펼침 — 저장값 없이 이번 화면에서만.
   const [showDoneMonths, setShowDoneMonths] = useState(false);
   // 경과일 기준 시각 — 세션 고정(DeliveryManager 와 동일 관례).
@@ -200,6 +277,19 @@ export default function FinalDeliveryView({
     onChange(r, n);
     setTouched((prev) => (prev.has(r.aKey) ? prev : new Set(prev).add(r.aKey)));
   };
+  // 합친 줄에 완료 수량을 넣으면 늘린 만큼은 오래된 줄부터, 줄인 만큼은 최근 줄부터(planGroupCounts).
+  // 묶음의 줄은 모두 "손댄 줄"로 표시해 미완료 보기에서도 저장 전까지 자리를 지킨다.
+  const editGroup = (rs: FinalDeliveryRow[], n: number) => {
+    const counts = planGroupCounts(rs, n);
+    const changes = rs.flatMap((r, i) => (counts[i] !== r.alloc.allocated ? [{ r, n: counts[i] }] : []));
+    if (!changes.length) return;
+    onChangeMany(changes);
+    setTouched((prev) => {
+      const next = new Set(prev);
+      for (const r of rs) next.add(r.aKey);
+      return next;
+    });
+  };
   // 날짜 칸: 시각이 있으면 출처(후원 원문/수동/교환/반영)와 무관하게 날짜를 보여주고 출처만 배지로 구분한다.
   // (옛 시청자별 목록과 같은 규칙. "날짜 미확인"은 시각 자체가 없는 조각만.) 월 묶음(기타)은 그대로 둔다.
   const dateText = (r: FinalDeliveryRow) => {
@@ -214,7 +304,161 @@ export default function FinalDeliveryView({
     return isPending(r) && t !== null ? ageDaysFrom(t, nowMs) : null;
   };
 
-  const table = (rs: FinalDeliveryRow[], showViewer = true, byDay = false) => (
+  // 낱개 줄(후원 한 건). child = 합친 줄을 펼쳤을 때 그 아래 들여 보이는 줄.
+  const rowEl = (r: FinalDeliveryRow, showViewer: boolean, child = false) => {
+    const age = rowAge(r);
+    return (
+      <tr key={r.aKey} data-entry={r.ref.entryId} data-state={r.alloc.state} className={child ? s.childRow : undefined}>
+        {reviewView && review && (
+          <td>
+            <input
+              type="checkbox"
+              aria-label={`${r.v.fanNickname} ${r.it.itemName} 검토 표시`}
+              checked={checked.has(r.aKey)}
+              onChange={(e) =>
+                setChecked((prev) => {
+                  const n = new Set(prev);
+                  if (e.target.checked) n.add(r.aKey);
+                  else n.delete(r.aKey);
+                  return n;
+                })
+              }
+            />
+          </td>
+        )}
+        <td className={s.when}>
+          {dateText(r)}
+          {kindBadge(r) && (
+            <span className={s.kind} title={kindBadge(r)?.title}>
+              {kindBadge(r)?.label}
+            </span>
+          )}
+          {age !== null && (
+            <em className={s.age} data-old={age >= AGE_OLD_DAYS || undefined} title="후원일부터 오늘까지(그날=1일째)">
+              {age}일째
+            </em>
+          )}
+        </td>
+        {showViewer && (
+          <td>
+            {r.v.fanNickname || r.v.fanId}
+            <small>{r.v.fanId}</small>
+          </td>
+        )}
+        <td className={s.product}>
+          {r.it.itemName}
+          <span className={s.tag}>{r.it.amountRangeLabel || '분류 없음'}</span>
+        </td>
+        <td>{r.ref.quantity}</td>
+        <td>
+          <input
+            className={s.count}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={r.ref.quantity}
+            step={1}
+            value={r.alloc.allocated}
+            disabled={disabled || !r.v.fanId.trim()}
+            aria-label={`${r.v.fanNickname} ${r.it.itemName} ${dateText(r)} 완료 수량`}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n)) edit(r, Math.max(0, Math.min(r.ref.quantity, Math.trunc(n))));
+            }}
+          />
+        </td>
+        <td className={r.alloc.allocated < r.ref.quantity ? s.remaining : undefined}>{r.ref.quantity - r.alloc.allocated}</td>
+        <td>
+          <button
+            className={r.alloc.state === 'done' ? s.done : s.pending}
+            disabled={disabled || !r.v.fanId.trim()}
+            onClick={() => edit(r, r.alloc.state === 'done' ? 0 : r.ref.quantity)}
+            aria-label={`${r.v.fanNickname} ${r.it.itemName} ${dateText(r)} ${r.alloc.state === 'done' ? '배송 중으로 변경' : '완료 처리'}`}
+          >
+            {r.alloc.state === 'done' ? '완료 ✓' : r.alloc.state === 'part' ? '일부 완료' : '배송 중'}
+          </button>
+          {!r.v.fanId.trim() && <small>ID 필요</small>}
+        </td>
+      </tr>
+    );
+  };
+  // 합친 줄(같은 시청자·같은 상품). 날짜·경과일 = 묶음에서 가장 오래된 것, 수량·완료·잔여 = 합계.
+  // 완료 입력·상태 버튼은 editGroup(늘리면 오래된 줄부터, 줄이면 최근 줄부터)으로 낱개 줄에 나눠 넣는다.
+  const groupEl = (key: string, rs: FinalDeliveryRow[], showViewer: boolean) => {
+    const openKey = `${rs[0].v.key}\u0000${key}`;
+    const isOpen = opened.has(openKey);
+    const oldest = [...rs].sort(oldestFirst)[0];
+    const total = qty(rs);
+    const doneN = done(rs);
+    const state = doneN >= total && total > 0 ? 'done' : doneN > 0 ? 'part' : 'pending';
+    const age = oldestPendingDays(rs, nowMs);
+    const labels = [...new Set(rs.map((r) => r.it.amountRangeLabel || '분류 없음'))].join(' · ');
+    const name = rs[0].it.itemName;
+    const who = rs[0].v.fanNickname;
+    const locked = disabled || !rs[0].v.fanId.trim();
+    return (
+      <Fragment key={openKey}>
+        <tr data-group={rs.length} data-state={state} data-open={isOpen || undefined} className={s.groupRow}>
+          {reviewView && review && <td />}
+          <td className={s.when}>
+            {dateText(oldest)}
+            {age !== null && (
+              <em className={s.age} data-old={age >= AGE_OLD_DAYS || undefined} title="이 상품 중 가장 오래 밀린 후원부터 오늘까지(그날=1일째)">
+                {age}일째
+              </em>
+            )}
+          </td>
+          {showViewer && (
+            <td>
+              {who || rs[0].v.fanId}
+              <small>{rs[0].v.fanId}</small>
+            </td>
+          )}
+          <td className={s.product}>
+            <button
+              type="button"
+              className={s.groupToggle}
+              aria-expanded={isOpen}
+              title={isOpen ? '낱개 줄 접기' : `후원 ${rs.length}건 낱개로 펼치기`}
+              onClick={() => toggleOpen(openKey)}
+            >
+              <span className={s.groupCaret} aria-hidden="true">
+                {isOpen ? '▾' : '▸'}
+              </span>
+              {name}
+              <span className={s.groupCount}>{rs.length}건</span>
+            </button>
+            <span className={s.tag}>{labels}</span>
+          </td>
+          <td>{total}</td>
+          <td>
+            <GroupCountInput
+              className={s.count}
+              value={doneN}
+              max={total}
+              disabled={locked}
+              label={`${who} ${name} 합계 완료 수량(오래된 후원부터 채움)`}
+              onCommit={(n) => editGroup(rs, n)}
+            />
+          </td>
+          <td className={doneN < total ? s.remaining : undefined}>{total - doneN}</td>
+          <td>
+            <button
+              className={state === 'done' ? s.done : s.pending}
+              disabled={locked}
+              onClick={() => editGroup(rs, state === 'done' ? 0 : total)}
+              aria-label={`${who} ${name} ${rs.length}건 ${state === 'done' ? '모두 배송 중으로 변경' : '모두 완료 처리'}`}
+            >
+              {state === 'done' ? '완료 ✓' : state === 'part' ? '일부 완료' : '배송 중'}
+            </button>
+            {!rs[0].v.fanId.trim() && <small>ID 필요</small>}
+          </td>
+        </tr>
+        {isOpen && rs.map((r) => rowEl(r, showViewer, true))}
+      </Fragment>
+    );
+  };
+  const table = (rs: FinalDeliveryRow[], showViewer = true, byDay = false, grouped = false) => (
     <div className={s.tableWrap}>
       <table className={s.table}>
         <colgroup>
@@ -239,93 +483,21 @@ export default function FinalDeliveryView({
           </tr>
         </thead>
         <tbody>
-          {rs.map((r, i) => {
-            const age = rowAge(r);
-            return (
-              <Fragment key={r.aKey}>
-                {byDay && (i === 0 || dayOf(rs[i - 1]) !== dayOf(r)) && (
-                  <tr className={s.dateDivider}>
-                    <th colSpan={(showViewer ? 7 : 6) + (reviewView && review ? 1 : 0)}>
-                      {dayOf(r).replaceAll('-', '.')}
-                      <span>{rs.filter((x) => dayOf(x) === dayOf(r)).length}건</span>
-                    </th>
-                  </tr>
-                )}
-                <tr data-entry={r.ref.entryId} data-state={r.alloc.state}>
-                  {reviewView && review && (
-                    <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`${r.v.fanNickname} ${r.it.itemName} 검토 표시`}
-                        checked={checked.has(r.aKey)}
-                        onChange={(e) =>
-                          setChecked((prev) => {
-                            const n = new Set(prev);
-                            if (e.target.checked) n.add(r.aKey);
-                            else n.delete(r.aKey);
-                            return n;
-                          })
-                        }
-                      />
-                    </td>
+          {grouped
+            ? groupRowsByProduct(rs).map((g) => (g.rows.length === 1 ? rowEl(g.rows[0], showViewer) : groupEl(g.key, g.rows, showViewer)))
+            : rs.map((r, i) => (
+                <Fragment key={r.aKey}>
+                  {byDay && (i === 0 || dayOf(rs[i - 1]) !== dayOf(r)) && (
+                    <tr className={s.dateDivider}>
+                      <th colSpan={(showViewer ? 7 : 6) + (reviewView && review ? 1 : 0)}>
+                        {dayOf(r).replaceAll('-', '.')}
+                        <span>{rs.filter((x) => dayOf(x) === dayOf(r)).length}건</span>
+                      </th>
+                    </tr>
                   )}
-                  <td className={s.when}>
-                    {dateText(r)}
-                    {kindBadge(r) && (
-                      <span className={s.kind} title={kindBadge(r)?.title}>
-                        {kindBadge(r)?.label}
-                      </span>
-                    )}
-                    {age !== null && (
-                      <em className={s.age} data-old={age >= AGE_OLD_DAYS || undefined} title="후원일부터 오늘까지(그날=1일째)">
-                        {age}일째
-                      </em>
-                    )}
-                  </td>
-                  {showViewer && (
-                    <td>
-                      {r.v.fanNickname || r.v.fanId}
-                      <small>{r.v.fanId}</small>
-                    </td>
-                  )}
-                  <td className={s.product}>
-                    {r.it.itemName}
-                    <span className={s.tag}>{r.it.amountRangeLabel || '분류 없음'}</span>
-                  </td>
-                  <td>{r.ref.quantity}</td>
-                  <td>
-                    <input
-                      className={s.count}
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={r.ref.quantity}
-                      step={1}
-                      value={r.alloc.allocated}
-                      disabled={disabled || !r.v.fanId.trim()}
-                      aria-label={`${r.v.fanNickname} ${r.it.itemName} ${dateText(r)} 완료 수량`}
-                      onChange={(e) => {
-                        const n = Number(e.target.value);
-                        if (Number.isFinite(n)) edit(r, Math.max(0, Math.min(r.ref.quantity, Math.trunc(n))));
-                      }}
-                    />
-                  </td>
-                  <td className={r.alloc.allocated < r.ref.quantity ? s.remaining : undefined}>{r.ref.quantity - r.alloc.allocated}</td>
-                  <td>
-                    <button
-                      className={r.alloc.state === 'done' ? s.done : s.pending}
-                      disabled={disabled || !r.v.fanId.trim()}
-                      onClick={() => edit(r, r.alloc.state === 'done' ? 0 : r.ref.quantity)}
-                      aria-label={`${r.v.fanNickname} ${r.it.itemName} ${dateText(r)} ${r.alloc.state === 'done' ? '배송 중으로 변경' : '완료 처리'}`}
-                    >
-                      {r.alloc.state === 'done' ? '완료 ✓' : r.alloc.state === 'part' ? '일부 완료' : '배송 중'}
-                    </button>
-                    {!r.v.fanId.trim() && <small>ID 필요</small>}
-                  </td>
-                </tr>
-              </Fragment>
-            );
-          })}
+                  {rowEl(r, showViewer)}
+                </Fragment>
+              ))}
         </tbody>
       </table>
     </div>
@@ -384,6 +556,11 @@ export default function FinalDeliveryView({
             <option value="remaining">잔여 많은 순</option>
             <option value="name">이름순</option>
           </select>
+        )}
+        {view === 'viewers' && (
+          <label className={s.mergeToggle} title="끄면 후원 한 건마다 한 줄로 보여요. 이 브라우저에 기억돼요.">
+            <input type="checkbox" checked={merge} disabled={disabled} onChange={(e) => changeMerge(e.target.checked)} /> 같은 상품 합쳐 보기
+          </label>
         )}
         <span>
           {monthLabel(month)} · {qty(monthRows)}개 <span className={s.muted}>중</span> 잔여 <b>{qty(monthRows) - done(monthRows)}</b>
@@ -474,7 +651,7 @@ export default function FinalDeliveryView({
                     ))}
                   </ul>
                 )}
-                {table(selected.rs, false)}
+                {table(selected.rs, false, false, merge)}
               </>
             )}
           </section>

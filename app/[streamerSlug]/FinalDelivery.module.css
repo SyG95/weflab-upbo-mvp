@@ -91,3 +91,18 @@
 .months .monthsMore{border-style:dashed;background:none;color:var(--muted)}
 .months .monthsMore[aria-pressed=true]{border-style:dashed;background:none;border-color:var(--stamp,#be547f);color:var(--stamp,#be547f)}
 .root[data-refinement^="ref-"] .chips{padding:0 10px 10px}
+
+/* ── 같은 상품 합친 줄 + 펼치기(2026-12-14 sy): 합친 줄은 상품명 자체가 펼침 버튼, 펼친 낱개 줄은 들여 쓰고 옅은 바탕. ── */
+.mergeToggle{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:inherit;white-space:nowrap;cursor:pointer}
+/* 툴바의 검색칸 규칙(.toolbar input: 너비 240px·모바일 min-width 140px)이 체크박스까지 늘리지 않게 덮는다. */
+.root .toolbar label.mergeToggle input{accent-color:var(--stamp,#be547f);margin:0;width:auto;min-width:0;flex:none;padding:0}
+.groupToggle{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:0;background:none;padding:0;font:inherit;font-weight:inherit;color:inherit;text-align:left;cursor:pointer;min-width:0}
+.groupCaret{flex:none;width:10px;color:var(--muted);font-size:10px}
+.groupCount{flex:none;padding:0 6px;border:1px solid var(--paper-line);border-radius:999px;font-size:10px;font-weight:600;color:var(--muted);background:var(--surface)}
+.groupToggle[aria-expanded=true] .groupCount{border-color:var(--stamp,#be547f);color:var(--stamp,#be547f)}
+.groupRow[data-open] td{border-bottom-color:transparent}
+.childRow td{background:var(--paper,#fbf8f9)}
+.childRow .product{padding-left:30px!important;font-weight:400!important}
+.root[data-refinement^="ref-"] .childRow .product{font-weight:400}
+.childRow:last-child td,.childRow+.groupRow td,.childRow+tr:not(.childRow) td{border-top:0}
+@media(max-width:680px){.childRow .product{padding-left:20px!important}}

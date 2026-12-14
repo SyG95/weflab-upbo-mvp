@@ -431,7 +431,7 @@ function ThemePreview({ theme, slug, delivery }: { theme: Theme; slug: string; d
     <div className={styles.preview} {...themeAttrs(theme)}>
       <ThemeLiveBackground fx={theme.fx?.background} palette={theme.fx?.nebulaPalette} contained />
       <div className={styles.pvInner}>
-        {delivery ? <FinalDeliveryView rows={previewRows} initialMonth="all" disabled onChange={() => {}} onNote={() => {}} design="ref-u" /> : <>
+        {delivery ? <FinalDeliveryView rows={previewRows} initialMonth="all" disabled onChange={() => {}} onChangeMany={() => {}} onNote={() => {}} design="ref-u" /> : <>
           <div className={styles.pvCover}>{slug} 업보시트</div>
           <div className={styles.pvCard}>
             <div className={styles.pvRow}>

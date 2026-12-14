@@ -3,7 +3,7 @@
 import FinalDeliveryView from "./FinalDeliveryView";
 import { soopStationUrl } from "../../lib/soopStation";
 import { AGE_OLD_DAYS, ageDaysFrom } from "../../lib/deliveryAge";
-import {editDeliveryRef} from "../../lib/deliveryRefEdit";
+import {editDeliveryRefs} from "../../lib/deliveryRefEdit";
 import {useDeliveryEditorScope} from "./DeliveryEditorScope";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -1544,15 +1544,30 @@ export default function DeliveryManager({
           ? `저장하면 ${periodChangeCount}건의 묶음 표시가 바뀌어요(기록·장부는 그대로).`
           : "저장해도 지금 보이는 묶음 표시는 달라지지 않아요.";
 
-  const editFinalRow = (row: SheetRow, count: number) => {
-    const k=itemKey(row.it); const refs=row.it.refs??[];
-    const current=Math.min(deliveredOf(row.v.key,k),row.it.count);
-    const hints:Record<string,{doneCount:number;doneAt:string}>={};
-    for(const ref of refs){const h=assignments[assignKey(row.v.key,k,ref.entryId)];if(h)hints[ref.entryId]=h;}
-    const plan=editDeliveryRef(refs,current,hints,row.ref.entryId,count,new Date().toISOString());
-    setDelivered(row.v.key,k,plan.total,row.it.count);
-    setAssignments(prev=>{const next={...prev};for(const ref of refs){const key=assignKey(row.v.key,k,ref.entryId);delete next[key];const h=plan.hints[ref.entryId];if(h)next[key]={entryId:ref.entryId,ownerKey:row.v.key,itemKey:k,...h};}return next;});
+  // 여러 조각을 한 번에 고친다(합친 줄 입력). 같은 장부 줄(시청자×상품 키)의 조각은 반드시 한 번의
+  // editDeliveryRefs 로 — 낱개 수정을 같은 클릭 안에서 여러 번 부르면 둘째 호출이 첫 호출 전 값(렌더 시점
+  // deliveredOf·assignments)을 읽어 앞 변경을 덮어쓴다.
+  const editFinalRows = (changes: Array<{ row: SheetRow; count: number }>) => {
+    const lines=new Map<string,{row:SheetRow;k:string;requested:Record<string,number>}>();
+    for(const {row,count} of changes){
+      const k=itemKey(row.it);const lineKey=`${row.v.key}\u0000${k}`;
+      const line=lines.get(lineKey)??{row,k,requested:{}};
+      line.requested[row.ref.entryId]=count;lines.set(lineKey,line);
+    }
+    const now=new Date().toISOString();
+    const updates:Array<{vKey:string;k:string;refs:SheetRef[];hints:Record<string,{doneCount:number;doneAt:string}>}>=[];
+    for(const {row,k,requested} of lines.values()){
+      const refs=row.it.refs??[];
+      const current=Math.min(deliveredOf(row.v.key,k),row.it.count);
+      const hints:Record<string,{doneCount:number;doneAt:string}>={};
+      for(const ref of refs){const h=assignments[assignKey(row.v.key,k,ref.entryId)];if(h)hints[ref.entryId]=h;}
+      const plan=editDeliveryRefs(refs,current,hints,requested,now);
+      setDelivered(row.v.key,k,plan.total,row.it.count);
+      updates.push({vKey:row.v.key,k,refs,hints:plan.hints});
+    }
+    setAssignments(prev=>{const next={...prev};for(const u of updates){for(const ref of u.refs){const key=assignKey(u.vKey,u.k,ref.entryId);delete next[key];const h=u.hints[ref.entryId];if(h)next[key]={entryId:ref.entryId,ownerKey:u.vKey,itemKey:u.k,...h};}}return next;});
   };
+  const editFinalRow = (row: SheetRow, count: number) => editFinalRows([{ row, count }]);
 
   return (
     <div className={styles.cm}>
@@ -1584,7 +1599,7 @@ export default function DeliveryManager({
         </div>
       ) : null}
 
-      {editorScope?.final ? <FinalDeliveryView design={editorScope.design} rows={sheetRows} initialMonth={editorScope.month} disabled={loadingOps || !periodLoaded || savingProgress} onChange={editFinalRow} onNote={openNote} noteLabel={nameOn ? "메모·이름" : "메모"}/> : null}
+      {editorScope?.final ? <FinalDeliveryView design={editorScope.design} rows={sheetRows} initialMonth={editorScope.month} disabled={loadingOps || !periodLoaded || savingProgress} onChange={editFinalRow} onChangeMany={(cs)=>editFinalRows(cs.map(({r,n})=>({row:r,count:n})))} onNote={openNote} noteLabel={nameOn ? "메모·이름" : "메모"}/> : null}
       <details open={editorScope?.final ? undefined : true}>
       {editorScope?.final ? <summary className={styles.fieldHint}>추가 배송 도구 · 상품별 합계 · 일괄 처리 · 숨김/복구 · 상세 메모</summary> : null}
       <>
